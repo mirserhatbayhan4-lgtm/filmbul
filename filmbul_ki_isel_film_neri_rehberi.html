@@ -1,0 +1,1630 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FilmBul — Kişisel Film Öneri Rehberi</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg-cinema: #0b0d12;
+      --imdb-gold: #f5c518;
+      --imdb-gold-light: #ffd86b;
+    }
+
+    * {
+      box-sizing: border-box;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--bg-cinema);
+      color: #f8fafc;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* 35mm Film Strip Background */
+    .filmstrip-layer {
+      position: fixed;
+      left: 0;
+      width: 100%;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.24;
+      mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
+      -webkit-mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
+    }
+
+    .filmstrip-track {
+      display: flex;
+      gap: 14px;
+      width: max-content;
+      padding: 16px 0;
+      background-color: #06070a;
+      background-image:
+        repeating-linear-gradient(to right, transparent 0 12px, rgba(255, 255, 255, 0.14) 12px 22px, transparent 22px 34px),
+        repeating-linear-gradient(to right, transparent 0 12px, rgba(255, 255, 255, 0.14) 12px 22px, transparent 22px 34px);
+      background-position: 0 5px, 0 calc(100% - 5px);
+      background-size: 34px 6px, 34px 6px;
+      background-repeat: repeat-x;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      animation: filmScrollLeft 85s linear infinite;
+    }
+
+    .filmstrip-track.reverse-scroll {
+      animation: filmScrollRight 95s linear infinite;
+    }
+
+    @keyframes filmScrollLeft {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+
+    @keyframes filmScrollRight {
+      0% { transform: translateX(-50%); }
+      100% { transform: translateX(0); }
+    }
+
+    .strip-frame {
+      position: relative;
+      width: 112px;
+      height: 162px;
+      border-radius: 10px;
+      overflow: hidden;
+      flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #111520;
+    }
+
+    .poster-img-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transition: opacity 0.45s ease;
+    }
+
+    .poster-img-layer.is-loaded {
+      opacity: 1;
+    }
+
+    /* Step Transitions */
+    @keyframes slideFadeNext {
+      from { opacity: 0; transform: translateX(18px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    @keyframes slideFadePrev {
+      from { opacity: 0; transform: translateX(-18px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    .anim-next {
+      animation: slideFadeNext 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .anim-prev {
+      animation: slideFadePrev 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b0d12;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #272d3d;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #3b445c;
+    }
+  </style>
+</head>
+<body class="selection:bg-[#f5c518] selection:text-black">
+
+  <!-- Background 35mm Film Strips (25 frames x2 loop) -->
+  <div class="filmstrip-layer" style="top: 7%;" aria-hidden="true">
+    <div id="filmstripTop" class="filmstrip-track"></div>
+  </div>
+  <div class="filmstrip-layer" style="bottom: 6%;" aria-hidden="true">
+    <div id="filmstripBottom" class="filmstrip-track reverse-scroll"></div>
+  </div>
+  <div class="fixed inset-0 pointer-events-none z-0 bg-[radial-gradient(circle_at_center,transparent_22%,rgba(11,13,18,0.88)_100%)]" aria-hidden="true"></div>
+
+  <!-- Toast Notification -->
+  <div id="toastBox" class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-300">
+    <div id="toastText" class="rounded-2xl border border-[#f5c518]/40 bg-[#141824]/95 backdrop-blur-md text-slate-100 px-4 py-3 text-xs font-semibold shadow-2xl"></div>
+  </div>
+
+  <!-- Main Container -->
+  <main class="relative z-[1] w-[94%] max-w-[1200px] mx-auto py-6 pb-20">
+
+    <!-- Top Navigation Bar -->
+    <header class="flex flex-wrap items-center justify-between gap-3 mb-8 rounded-2xl border border-white/10 bg-[#121622]/85 backdrop-blur-md px-4 sm:px-6 py-3.5 shadow-xl">
+      <button type="button" onclick="resetToIntro()" class="flex items-center gap-3 text-left group cursor-pointer">
+        <span class="inline-flex items-center justify-center rounded-xl bg-[#f5c518] text-black font-black text-xs sm:text-sm px-2.5 py-1.5 tracking-tight shadow-md group-hover:bg-[#ffd86b] transition">
+          IMDb
+        </span>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-extrabold text-base sm:text-lg tracking-tight text-white">FilmBul</span>
+            <span class="hidden sm:inline-block rounded-full border border-[#f5c518]/30 bg-[#f5c518]/10 px-2 py-0.5 text-[10px] font-bold text-[#ffd86b]">
+              Kişisel Rehber
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-400">Ruh haline ve zevkine göre nokta atışı film seçimi</p>
+        </div>
+      </button>
+
+      <div class="flex items-center gap-2.5">
+        <button type="button" onclick="openWatchlistModal()" class="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-slate-100 font-semibold px-3.5 py-2 text-xs sm:text-sm transition cursor-pointer">
+          <span>🎬 İzleme Listem</span>
+          <span id="watchlistBadge" class="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full bg-[#f5c518] text-black font-extrabold text-[11px]">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 1. INTRO SECTION -->
+    <section id="introSection" class="max-w-3xl mx-auto mt-6 sm:mt-12">
+      <div class="rounded-3xl border border-white/10 bg-[#121622]/90 backdrop-blur-xl p-6 sm:p-10 shadow-2xl text-center">
+        <div class="inline-flex items-center gap-2 rounded-full border border-[#f5c518]/35 bg-[#f5c518]/10 px-3.5 py-1 text-xs font-bold text-[#ffd86b] mb-5">
+          <span>✨ 6 Kısa Soru • 210+ Seçkin Yapım • Otomatik Afiş</span>
+        </div>
+
+        <h1 class="text-3xl sm:text-5xl font-black tracking-tight text-white leading-[1.12] mb-4">
+          Bu akşam ne izleyeceğine <span class="text-[#f5c518]">saniyeler içinde</span> karar ver.
+        </h1>
+
+        <p class="text-slate-300 text-sm sm:text-base leading-relaxed max-w-2xl mx-auto mb-8">
+          Ruh halini, sevdiğin türleri, dönem tercihini ve süre sınırını işaretle; kataloğumuzdaki en uyumlu filmleri kişisel eşleşme yüzdesi, IMDb puanı ve Türkçe özetleriyle sıralayalım.
+        </p>
+
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-3 mb-8">
+          <button type="button" onclick="startQuiz()" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-[#f5c518] hover:bg-[#ffd86b] text-black font-black px-8 py-4 text-base shadow-lg shadow-[#f5c518]/20 transition transform hover:-translate-y-0.5 cursor-pointer">
+            <span>🚀 Film Bulmaya Başla</span>
+          </button>
+          <button type="button" onclick="openWatchlistModal()" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/5 hover:bg-white/10 text-slate-200 font-bold px-6 py-4 text-sm transition cursor-pointer">
+            <span>📌 Kayıtlı Listemi Gör</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2.5 sm:gap-4 pt-6 border-t border-white/10 text-left">
+          <div class="rounded-2xl bg-white/[0.03] border border-white/5 p-3.5">
+            <div class="text-[#f5c518] font-black text-base sm:text-lg">210+ Film</div>
+            <div class="text-[11px] sm:text-xs text-slate-400 mt-0.5">Klasiklerden modern başyapıtlara</div>
+          </div>
+          <div class="rounded-2xl bg-white/[0.03] border border-white/5 p-3.5">
+            <div class="text-emerald-400 font-black text-base sm:text-lg">% Uyum Skoru</div>
+            <div class="text-[11px] sm:text-xs text-slate-400 mt-0.5">Tercihlerine göre akıllı puanlama</div>
+          </div>
+          <div class="rounded-2xl bg-white/[0.03] border border-white/5 p-3.5">
+            <div class="text-sky-400 font-black text-base sm:text-lg">↻ Tek Tık Değiştir</div>
+            <div class="text-[11px] sm:text-xs text-slate-400 mt-0.5">Beğenmediğin kartı anında yenile</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. QUIZ SECTION -->
+    <section id="quizSection" class="hidden max-w-3xl mx-auto mt-2 sm:mt-6">
+      <div class="rounded-3xl border border-white/10 bg-[#121622]/92 backdrop-blur-xl p-5 sm:p-8 shadow-2xl">
+        <!-- Progress Header -->
+        <div class="flex items-center justify-between gap-4 mb-3">
+          <span id="stepCounter" class="text-xs font-extrabold uppercase tracking-wider text-[#f5c518]">Adım 1 / 6</span>
+          <span id="stepHint" class="text-xs text-slate-400">Birden fazla seçebilirsin</span>
+        </div>
+
+        <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden mb-6">
+          <div id="progressBar" class="h-full rounded-full bg-gradient-to-r from-[#f5c518] to-amber-300 transition-all duration-300" style="width: 16.66%;"></div>
+        </div>
+
+        <!-- Step Body -->
+        <div id="stepContainer">
+          <h2 id="questionTitle" class="text-xl sm:text-3xl font-black text-white tracking-tight mb-2"></h2>
+          <p id="questionSubtitle" class="text-xs sm:text-sm text-slate-400 mb-6"></p>
+          <div id="optionsGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+        </div>
+
+        <!-- Quiz Navigation Footer -->
+        <div class="flex items-center justify-between gap-3 mt-8 pt-5 border-t border-white/10">
+          <button type="button" id="prevBtn" onclick="prevStep()" class="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none text-slate-200 font-bold px-4 py-2.5 text-xs sm:text-sm transition cursor-pointer">
+            <span>← Geri</span>
+          </button>
+
+          <button type="button" id="nextBtn" onclick="nextStep()" class="inline-flex items-center gap-2 rounded-xl bg-[#f5c518] hover:bg-[#ffd86b] text-black font-extrabold px-6 py-2.5 text-xs sm:text-sm shadow-lg shadow-[#f5c518]/15 transition cursor-pointer">
+            <span id="nextBtnLabel">Devam Et →</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. RESULTS SECTION -->
+    <section id="resultsSection" class="hidden">
+      <!-- Results Top Toolbar -->
+      <div class="rounded-3xl border border-white/10 bg-[#121622]/90 backdrop-blur-xl p-5 sm:p-6 mb-6 shadow-xl">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <div class="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-0.5 text-[11px] font-bold text-emerald-300 mb-2">
+              <span>🎯 Kişisel Eşleşme Tamamlandı</span>
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-black text-white tracking-tight">Sana Özel Film Önerileri</h2>
+            <p id="resultsSummaryText" class="text-xs sm:text-sm text-slate-400 mt-1"></p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <label for="sortSelect" class="sr-only">Sıralama</label>
+            <select id="sortSelect" onchange="changeSort(this.value)" class="rounded-xl border border-white/15 bg-[#191f30] text-slate-100 font-semibold px-3 py-2 text-xs focus:outline-none focus:border-[#f5c518] cursor-pointer">
+              <option value="match">Sırala: En Yüksek Uyum</option>
+              <option value="rating">Sırala: IMDb Puanı</option>
+              <option value="newest">Sırala: En Yeni Yıl</option>
+              <option value="oldest">Sırala: En Eski Yıl</option>
+            </select>
+
+            <button type="button" onclick="copyResults()" class="inline-flex items-center gap-1.5 rounded-xl border border-[#f5c518]/50 bg-[#f5c518]/15 hover:bg-[#f5c518] hover:text-black text-[#ffd86b] font-bold px-3.5 py-2 text-xs transition cursor-pointer">
+              <span>📤 Sonuçları Kopyala</span>
+            </button>
+
+            <button type="button" onclick="startQuiz()" class="inline-flex items-center gap-1.5 rounded-xl bg-[#f5c518] hover:bg-[#ffd86b] text-black font-extrabold px-4 py-2 text-xs transition cursor-pointer">
+              <span>🔄 Testi Yeniden Başlat</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cards Grid -->
+      <div id="resultsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-5"></div>
+    </section>
+
+  </main>
+
+  <!-- Watchlist Modal -->
+  <div id="watchlistModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/75 backdrop-blur-sm" onclick="if(event.target===this) closeWatchlistModal()">
+    <div class="w-full max-w-2xl rounded-3xl border border-white/15 bg-[#131826] p-5 sm:p-7 shadow-2xl max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between gap-3 pb-4 border-b border-white/10">
+        <div>
+          <h3 class="text-xl font-black text-white">🎬 İzleme Listem</h3>
+          <p class="text-xs text-slate-400 mt-0.5">Kaydettiğin filmler tarayıcında saklanır.</p>
+        </div>
+        <button type="button" onclick="closeWatchlistModal()" class="rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-slate-200 px-3 py-1.5 text-xs font-bold cursor-pointer">
+          ✕ Kapat
+        </button>
+      </div>
+
+      <div id="watchlistBody" class="overflow-y-auto py-4 space-y-2.5 flex-1"></div>
+
+      <div class="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+        <button type="button" onclick="clearWatchlist()" class="rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 font-bold px-3.5 py-2 text-xs transition cursor-pointer">
+          🗑️ Listeyi Temizle
+        </button>
+        <button type="button" onclick="copyWatchlist()" class="rounded-xl bg-[#f5c518] hover:bg-[#ffd86b] text-black font-extrabold px-4 py-2 text-xs transition cursor-pointer">
+          📋 Listeyi Kopyala
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. MULTI-SOURCE AUTOMATIC REAL POSTER RESOLVER & GLOBAL ERROR HANDLERS
+    // =========================================================================
+    const POSTER_CACHE_KEY = 'filmbul_poster_cache_v3';
+    let posterCache = {};
+    try {
+      posterCache = JSON.parse(localStorage.getItem(POSTER_CACHE_KEY) || '{}');
+    } catch (_) {
+      posterCache = {};
+    }
+    const pendingPosterLookups = new Map();
+
+    function savePosterCache() {
+      try {
+        localStorage.setItem(POSTER_CACHE_KEY, JSON.stringify(posterCache));
+      } catch (_) {}
+    }
+
+    const verifiedPosterUrls = {
+      'tt0111161': 'https://image.tmdb.org/t/p/w500/9cqNxx0GxF0bflZmeSMuL5tnGzr.jpg',
+      'tt0167260': 'https://image.tmdb.org/t/p/w500/rCzpDGLbOoPwLjy3OAm5NUPOTrC.jpg',
+      'tt0468569': 'https://image.tmdb.org/t/p/w500/qJ2tW6WMUDux911r6m7haRef0WH.jpg',
+      'tt0245429': 'https://image.tmdb.org/t/p/w500/39wmItIWsg5sZMyRUHLkWBcuVCM.jpg',
+      'tt1392190': 'https://image.tmdb.org/t/p/w500/8tZYtuWezp8JbcsvHYO0O46tFbo.jpg',
+      'tt0133093': 'https://image.tmdb.org/t/p/w500/f89U3ADr1oiB1s9GkdPOEpXUk5H.jpg',
+      'tt1375666': 'https://image.tmdb.org/t/p/w500/oYuLEt3zVCKq57qu2F8dT7NIa6f.jpg',
+      'tt2582802': 'https://image.tmdb.org/t/p/w500/7fn624j5lj3xTme2SgiLCeuedmO.jpg',
+      'tt6751668': 'https://image.tmdb.org/t/p/w500/7IiTTgloJzvGI1TAYymCfbfl3vT.jpg',
+      'tt15398776': 'https://image.tmdb.org/t/p/w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg',
+      'tt15239678': 'https://image.tmdb.org/t/p/w500/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg',
+      'tt0080684': 'https://image.tmdb.org/t/p/w500/nNAeTmF4CtdSgMDplXTDPOpYnu2.jpg',
+      'tt0081505': 'https://image.tmdb.org/t/p/w500/xBl5AGw7HXZcv1nNXPlzGgO4Cfo.jpg',
+      'tt0088763': 'https://image.tmdb.org/t/p/w500/fNOH9f1aA7XRTzl1sAOx9iF553Q.jpg',
+      'tt0099685': 'https://image.tmdb.org/t/p/w500/aKuFiU82s5ISJpGZp7YkIr3kCUd.jpg',
+      'tt0102926': 'https://image.tmdb.org/t/p/w500/uS9m8OBk1A8eM9I042bx8XXpqAq.jpg',
+      'tt0109830': 'https://image.tmdb.org/t/p/w500/arw2vcBveWOVZr6pxd9XTd1TdQa.jpg',
+      'tt0110912': 'https://image.tmdb.org/t/p/w500/d5iIlFn5s0ImszYzBPb8JPIfbXD.jpg',
+      'tt0114369': 'https://image.tmdb.org/t/p/w500/6yoghtyTpznpBik8EngEmJskVUO.jpg',
+      'tt0137523': 'https://image.tmdb.org/t/p/w500/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg',
+      'tt0172495': 'https://image.tmdb.org/t/p/w500/ty8TGRuvPUPUmAR1H1nRIsgwvim.jpg',
+      'tt0816692': 'https://image.tmdb.org/t/p/w500/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg',
+      'tt0120737': 'https://image.tmdb.org/t/p/w500/6oom5QYQ2yQTMJIbnvbkBL9cHo6.jpg',
+      'tt0068646': 'https://image.tmdb.org/t/p/w500/3bhkrj58Vtu7enYsRolD1fZdja1.jpg',
+      'tt1160419': 'https://image.tmdb.org/t/p/w500/d5NXSklXo0qyIYkgV94XAgMIckC.jpg',
+      'tt0083658': 'https://image.tmdb.org/t/p/w500/63N9uy8nd9j7Eog2axPQ8lbr3Wj.jpg',
+      'tt0095765': 'https://image.tmdb.org/t/p/w500/gCI2AeMV4IHSewhJzvaccnJYQRA.jpg',
+      'tt0482571': 'https://image.tmdb.org/t/p/w500/tRNlZbgNCNOpLpbPEz5L8G8A0JN.jpg',
+      'tt0910970': 'https://image.tmdb.org/t/p/w500/hbhFnRzzg6ZDmm8YAmxBnQpQIPh.jpg',
+      'tt0114709': 'https://image.tmdb.org/t/p/w500/uXDfjJbdP4ijW5hWSBrPrlKpxab.jpg',
+      'tt0120382': 'https://image.tmdb.org/t/p/w500/vuza0WqY239yBXOadKlGwJsZJFE.jpg',
+      'tt0211915': 'https://image.tmdb.org/t/p/w500/nSxDa3M9aMvGVLoItzWTepQ5h5d.jpg',
+      'tt0338013': 'https://image.tmdb.org/t/p/w500/5MwkWH9tYHv3mV9OdYTMR5qreIz.jpg',
+      'tt1130884': 'https://image.tmdb.org/t/p/w500/4GDy0PHYX3VRXUtwK5ysFbg3kEx.jpg',
+      'tt1675434': 'https://image.tmdb.org/t/p/w500/1QU7HKgsQbGpzsJbJK4pAVQV9F5.jpg',
+      'tt1853728': 'https://image.tmdb.org/t/p/w500/7oWY8VDWW7thTzWh3OKYRkWUlD5.jpg',
+      'tt2278388': 'https://image.tmdb.org/t/p/w500/eWdyYQreja6JGCzqHWXpWHDrrPo.jpg',
+      'tt3783958': 'https://image.tmdb.org/t/p/w500/uDO8zWDhfWwoFdKS4fzkUJt0Rf0.jpg',
+      'tt2543164': 'https://image.tmdb.org/t/p/w500/x2FJsf1ElAgr63Y3PNPtJrcmpoe.jpg',
+      'tt4633694': 'https://image.tmdb.org/t/p/w500/iiZZdoQBEYBv6id8su7ImL0oCbD.jpg',
+      'tt7286456': 'https://image.tmdb.org/t/p/w500/udDclJoHjfjb8Ekgsd4FDteOkCU.jpg',
+      'tt8579674': 'https://image.tmdb.org/t/p/w500/iZf0KyrE25z1sage4SYFLCCrMi9.jpg',
+      'tt1877830': 'https://image.tmdb.org/t/p/w500/74xTEgt7R36Fpooo50r9T25onhq.jpg',
+      'tt1745960': 'https://image.tmdb.org/t/p/w500/62HCnUTziyWcpDaBO2i1DX17ljH.jpg',
+      'tt9362722': 'https://image.tmdb.org/t/p/w500/8Vt6mWEReuy4Of61Lnj5Xj704m8.jpg',
+      'tt29623480': 'https://image.tmdb.org/t/p/w500/wTnV3PCVW5O92JMrFvvrRcV39RU.jpg'
+    };
+
+    function normalizeTitleForCompare(str) {
+      return String(str || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    async function fetchPosterFromItunes(title, year) {
+      try {
+        const query = encodeURIComponent(`${title} ${year}`);
+        const res = await fetch(`https://itunes.apple.com/search?term=${query}&media=movie&entity=movie&limit=5`);
+        if (!res.ok) return '';
+        const data = await res.json();
+        if (!data || !Array.isArray(data.results) || !data.results.length) return '';
+
+        const targetNorm = normalizeTitleForCompare(title);
+        let best = null;
+        for (const item of data.results) {
+          const trackNorm = normalizeTitleForCompare(item.trackName || '');
+          const relYear = item.releaseDate ? parseInt(item.releaseDate.slice(0, 4), 10) : 0;
+          const yearMatch = relYear && Math.abs(relYear - year) <= 1;
+          const titleMatch = trackNorm === targetNorm || trackNorm.includes(targetNorm) || targetNorm.includes(trackNorm);
+          if (titleMatch && yearMatch) {
+            best = item;
+            break;
+          }
+          if (!best && (titleMatch || yearMatch)) {
+            best = item;
+          }
+        }
+        const chosen = best || data.results[0];
+        if (chosen && chosen.artworkUrl100) {
+          return chosen.artworkUrl100.replace(/100x100bb/i, '600x900bb');
+        }
+      } catch (_) {}
+      return '';
+    }
+
+    async function fetchPosterFromWikipedia(title, year) {
+      try {
+        const searchQuery = encodeURIComponent(`${title} ${year} film`);
+        const url = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${searchQuery}&gsrlimit=4&prop=pageimages&piprop=thumbnail&pithumbsize=600&format=json&origin=*`;
+        const res = await fetch(url);
+        if (!res.ok) return '';
+        const data = await res.json();
+        const pages = data && data.query && data.query.pages ? Object.values(data.query.pages) : [];
+        pages.sort((a, b) => (a.index || 99) - (b.index || 99));
+        for (const page of pages) {
+          if (page && page.thumbnail && page.thumbnail.source) {
+            return page.thumbnail.source;
+          }
+        }
+      } catch (_) {}
+      return '';
+    }
+
+    async function resolvePosterUrlForMovie(movie) {
+      const id = movie[0];
+      if (posterCache[id] && posterCache[id] !== 'NONE') return posterCache[id];
+      if (posterCache[id] === 'NONE') return '';
+
+      if (pendingPosterLookups.has(id)) {
+        return pendingPosterLookups.get(id);
+      }
+
+      const promise = (async () => {
+        let foundUrl = await fetchPosterFromItunes(movie[1], movie[2]);
+        if (!foundUrl) {
+          foundUrl = await fetchPosterFromWikipedia(movie[1], movie[2]);
+        }
+        posterCache[id] = foundUrl || 'NONE';
+        savePosterCache();
+        pendingPosterLookups.delete(id);
+        return foundUrl;
+      })();
+
+      pendingPosterLookups.set(id, promise);
+      return promise;
+    }
+
+    function applyResolvedPosterToDom(movieId, url) {
+      if (!url) return;
+      document.querySelectorAll(`[data-poster-slot="${movieId}"]`).forEach(slot => {
+        let img = slot.querySelector('img.poster-img-layer');
+        if (!img) {
+          img = document.createElement('img');
+          img.className = 'poster-img-layer z-[2]';
+          img.alt = slot.getAttribute('data-poster-alt') || 'Film afişi';
+          img.loading = 'lazy';
+          slot.appendChild(img);
+        }
+        if (img.getAttribute('src') === url) return;
+        img.onload = () => img.classList.add('is-loaded');
+        img.onerror = () => img.remove();
+        img.src = url;
+      });
+    }
+
+    function hydrateMissingPosters(movieList) {
+      movieList.forEach(movie => {
+        if (!movie) return;
+        const id = movie[0];
+        const existing = getMoviePosterUrl(movie);
+        if (existing) {
+          applyResolvedPosterToDom(id, existing);
+          return;
+        }
+        resolvePosterUrlForMovie(movie).then(url => {
+          if (url) applyResolvedPosterToDom(id, url);
+        });
+      });
+    }
+
+    function getMoviePosterUrl(movie) {
+      if (!movie) return '';
+      const cached = posterCache[movie[0]];
+      if (cached && cached !== 'NONE') return cached;
+      return verifiedPosterUrls[movie[0]] || '';
+    }
+
+    window.handlePosterImgError = function handlePosterImgError(imgEl, movieId) {
+      if (imgEl && imgEl.parentNode) imgEl.remove();
+      if (typeof movies === 'undefined' || !Array.isArray(movies)) return;
+      const movie = movies.find(m => m[0] === movieId);
+      if (!movie) return;
+      if (verifiedPosterUrls[movieId]) {
+        delete verifiedPosterUrls[movieId];
+      }
+      resolvePosterUrlForMovie(movie).then(url => {
+        if (url) applyResolvedPosterToDom(movieId, url);
+      });
+    };
+
+    // =========================================================================
+    // 2. MOVIE CATALOG (210+ SELECTED FILMS)
+    // Format: [id, title, year, genres[], moods[], duration, rating, votes, discovery, summary]
+    // =========================================================================
+    const movies = [
+      ['tt0111161', 'The Shawshank Redemption', 1994, ['Dram'], ['duygusal', 'umutlu', 'surukleyici'], 142, 9.3, '2.9M', 'mainstream', 'Haksız yere ömür boyu hapse mahkûm edilen bankacı Andy Dufresne’in umut ve dostlukla örülü direniş öyküsü.'],
+      ['tt0068646', 'The Godfather', 1972, ['Suç', 'Dram'], ['karanlik', 'surukleyici', 'dusundurucu'], 175, 9.2, '2.0M', 'mainstream', 'Corleone suç ailesinin yaşlanan lideri, imparatorluğunu isteksiz küçük oğluna devretmeye hazırlanır.'],
+      ['tt0468569', 'The Dark Knight', 2008, ['Aksiyon', 'Suç', 'Dram'], ['karanlik', 'heyecanli', 'surukleyici'], 152, 9.0, '2.9M', 'mainstream', 'Batman, Gotham’ı kaosa sürükleyen anarşist deha Joker ile ahlaki sınırlarını zorlayan bir savaşa girer.'],
+      ['tt0167260', 'The Lord of the Rings: The Return of the King', 2003, ['Fantastik', 'Macera', 'Dram'], ['heyecanli', 'duygusal', 'umutlu'], 201, 9.0, '2.0M', 'mainstream', 'Orta Dünya’nın kaderi belirlenirken Frodo ve Sam Hüküm Dağı’na son adımlarını atar.'],
+      ['tt0110912', 'Pulp Fiction', 1994, ['Suç', 'Dram', 'Komedi'], ['eglenceli', 'surukleyici', 'karanlik'], 154, 8.9, '2.2M', 'cult', 'Los Angeles yeraltı dünyasında iki tetikçi, bir boksör ve bir gangster eşinin kesişen hikâyeleri.'],
+      ['tt0120737', 'The Lord of the Rings: The Fellowship of the Ring', 2001, ['Fantastik', 'Macera', 'Dram'], ['heyecanli', 'surukleyici', 'umutlu'], 178, 8.9, '2.0M', 'mainstream', 'Genç hobbit Frodo Baggins, Tek Yüzük’ü yok etmek üzere dokuz kişilik kardeşlikle yola çıkar.'],
+      ['tt0109830', 'Forrest Gump', 1994, ['Dram', 'Romantizm', 'Komedi'], ['duygusal', 'umutlu', 'eglenceli'], 142, 8.8, '2.3M', 'mainstream', 'İyi kalpli Forrest Gump, farkında olmadan Amerikan tarihinin en önemli anlarına tanıklık eder.'],
+      ['tt0137523', 'Fight Club', 1999, ['Dram'], ['karanlik', 'dusundurucu', 'surukleyici'], 139, 8.8, '2.3M', 'mainstream', 'Uykusuzluk çeken bir ofis çalışanı ile gizemli sabun satıcısı Tyler Durden yeraltı dövüş kulübü kurar.'],
+      ['tt1375666', 'Inception', 2010, ['Bilim Kurgu', 'Aksiyon', 'Gizem'], ['surukleyici', 'dusundurucu', 'heyecanli'], 148, 8.8, '2.6M', 'mainstream', 'Rüya katmanları içinde fikir yerleştirme görevine çıkan Dom Cobb zihin labirentinde zamana karşı yarışır.'],
+      ['tt0133093', 'The Matrix', 1999, ['Bilim Kurgu', 'Aksiyon', 'Gizem'], ['surukleyici', 'dusundurucu', 'heyecanli'], 136, 8.7, '2.1M', 'popular_alt', 'Gerçekliğin bir bilgisayar simülasyonu olduğunu keşfeden Neo makinelerin kontrolüne karşı direnişe katılır.'],
+      ['tt0099685', 'Goodfellas', 1990, ['Biyografi', 'Suç', 'Dram'], ['surukleyici', 'karanlik'], 145, 8.7, '1.3M', 'mainstream', 'Henry Hill’in New York mafyasındaki yükselişini ve paranoya dolu çöküşünü anlatan gerçek hikâye.'],
+      ['tt0080684', 'Star Wars: Episode V - The Empire Strikes Back', 1980, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'surukleyici'], 124, 8.7, '1.4M', 'mainstream', 'İmparatorluk asileri kovalarken Luke Skywalker usta Yoda’dan Jedi eğitimi alır.'],
+      ['tt0816692', 'Interstellar', 2014, ['Bilim Kurgu', 'Dram', 'Macera'], ['duygusal', 'dusundurucu', 'heyecanli'], 169, 8.7, '2.1M', 'mainstream', 'İnsanlığa yeni bir yuva bulmak için solucandeliğinden geçen bir astronot ekibinin zamanla yarışı.'],
+      ['tt0114369', 'Se7en', 1995, ['Suç', 'Gizem', 'Dram'], ['karanlik', 'surukleyici'], 127, 8.6, '1.8M', 'cult', 'İki dedektif, cinayetlerini yedi ölümcül günaha göre işleyen acımasız bir seri katilin izini sürer.'],
+      ['tt0102926', 'The Silence of the Lambs', 1991, ['Korku', 'Suç', 'Dram', 'Gizem'], ['karanlik', 'surukleyici'], 118, 8.6, '1.6M', 'mainstream', 'Genç FBI ajanı Clarice Starling, bir katili yakalamak için dahi yamyam Dr. Hannibal Lecter’dan yardım ister.'],
+      ['tt0120815', 'Saving Private Ryan', 1998, ['Dram', 'Savaş'], ['duygusal', 'heyecanli', 'surukleyici'], 169, 8.6, '1.5M', 'mainstream', 'Normandiya Çıkarması sonrasında bir manga asker, üç kardeşi savaşta ölen Er Ryan’ı kurtarmaya gönderilir.'],
+      ['tt0120689', 'The Green Mile', 1999, ['Suç', 'Dram', 'Fantastik'], ['duygusal', 'umutlu'], 189, 8.6, '1.4M', 'mainstream', 'İdam koğuşundaki bir gardiyan, doğaüstü iyileştirme gücüne sahip mahkûm John Coffey ile tanışır.'],
+      ['tt0245429', 'Spirited Away', 2001, ['Animasyon', 'Macera', 'Fantastik'], ['umutlu', 'duygusal', 'dusundurucu'], 125, 8.6, '860K', 'cult', 'Küçük Chihiro, ebeveynlerini kurtarmak için ruhlar ve tanrılarla dolu gizemli bir hamamda çalışmak zorunda kalır.'],
+      ['tt0317248', 'City of God', 2002, ['Suç', 'Dram'], ['karanlik', 'surukleyici'], 130, 8.6, '810K', 'popular_alt', 'Rio de Janeiro’nun varoşlarında büyüyen iki çocuğun biri fotoğrafçı, diğeri çete lideri olur.'],
+      ['tt0118799', 'Life Is Beautiful', 1997, ['Dram', 'Komedi', 'Romantizm'], ['duygusal', 'umutlu'], 116, 8.6, '750K', 'cult', 'Toplama kampına gönderilen bir baba, oğlunu korkudan korumak için her şeyin büyük bir oyun olduğunu söyler.'],
+      ['tt9362722', 'Spider-Man: Across the Spider-Verse', 2023, ['Animasyon', 'Aksiyon', 'Macera'], ['heyecanli', 'eglenceli', 'duygusal'], 140, 8.6, '390K', 'mainstream', 'Miles Morales çoklu evren boyunca Örümcek Topluluğu ile karşı karşıya gelir.'],
+      ['tt0172495', 'Gladiator', 2000, ['Aksiyon', 'Macera', 'Dram'], ['heyecanli', 'duygusal', 'surukleyici'], 155, 8.5, '1.7M', 'mainstream', 'İhanete uğrayan Romalı general Maximus, ailesinin intikamını almak için Kolezyum arenasına çıkar.'],
+      ['tt6751668', 'Parasite', 2019, ['Dram', 'Suç', 'Gizem'], ['surukleyici', 'dusundurucu', 'karanlik'], 132, 8.5, '980K', 'popular_alt', 'Yoksul Kim ailesi, zekice planlarla zengin Park ailesinin hayatına teker teker sızar.'],
+      ['tt2582802', 'Whiplash', 2014, ['Dram'], ['surukleyici', 'heyecanli', 'karanlik'], 106, 8.5, '1.0M', 'cult', 'Hırslı genç caz davulcusu Andrew, acımasız orkestra şefi Fletcher’ın sınırlarını zorlayan eğitimine girer.'],
+      ['tt0482571', 'The Prestige', 2006, ['Dram', 'Gizem', 'Bilim Kurgu'], ['surukleyici', 'dusundurucu', 'karanlik'], 130, 8.5, '1.5M', 'cult', '19. yüzyıl Londra’sında iki rakip sihirbaz en kusursuz illüzyonu yaratmak uğruna her şeylerini feda eder.'],
+      ['tt0407887', 'The Departed', 2006, ['Suç', 'Dram', 'Gerilim'], ['surukleyici', 'karanlik', 'heyecanli'], 151, 8.5, '1.4M', 'mainstream', 'Boston’da mafya içine sızan bir polis ile polis teşkilatına sızan bir köstebek birbirini arar.'],
+      ['tt0253474', 'The Pianist', 2002, ['Biyografi', 'Dram', 'Müzik'], ['duygusal', 'karanlik'], 150, 8.5, '930K', 'mainstream', 'Polonyalı Yahudi piyanist Władysław Szpilman’ın İkinci Dünya Savaşı Varşova’sında hayatta kalma mücadelesi.'],
+      ['tt1675434', 'The Intouchables', 2011, ['Komedi', 'Dram'], ['umutlu', 'eglenceli', 'duygusal'], 112, 8.5, '940K', 'mainstream', 'Felçli zengin bir aristokrat ile ona bakıcılık yapan enerjik gencin hayat değiştiren dostluğu.'],
+      ['tt1853728', 'Django Unchained', 2012, ['Dram', 'Suç'], ['heyecanli', 'eglenceli', 'surukleyici'], 165, 8.5, '1.7M', 'popular_alt', 'Özgürlüğüne kavuşan köle Django, bir ödül avcısıyla birlikte eşini acımasız bir çiftlik sahibinden kurtarmaya gider.'],
+      ['tt15239678', 'Dune: Part Two', 2024, ['Aksiyon', 'Macera', 'Bilim Kurgu', 'Dram'], ['heyecanli', 'surukleyici', 'karanlik'], 166, 8.5, '520K', 'mainstream', 'Paul Atreides, Fremen halkıyla birleşerek ailesini yok eden komploculara karşı intikam savaşı başlatır.'],
+      ['tt0088763', 'Back to the Future', 1985, ['Komedi', 'Bilim Kurgu', 'Macera'], ['eglenceli', 'heyecanli', 'umutlu'], 116, 8.5, '1.3M', 'popular_alt', 'Marty McFly, zaman makinesine dönüştürülen DeLorean ile yanlışlıkla 1955 yılına gider.'],
+      ['tt0095765', 'Cinema Paradiso', 1988, ['Dram', 'Romantizm'], ['duygusal', 'umutlu'], 155, 8.5, '290K', 'cult', 'Ünlü bir yönetmen, çocukluğunda küçük İtalyan kasabasındaki sinema makinistiyle kurduğu bağı hatırlar.'],
+      ['tt0095327', 'Grave of the Fireflies', 1988, ['Animasyon', 'Dram', 'Savaş'], ['duygusal', 'karanlik'], 89, 8.5, '320K', 'cult', 'İkinci Dünya Savaşı’nın son günlerinde Japonya’da iki kardeşin yürek burkan hayatta kalma çabası.'],
+      ['tt0110413', 'Léon: The Professional', 1994, ['Aksiyon', 'Suç', 'Dram'], ['duygusal', 'surukleyici', 'karanlik'], 110, 8.5, '1.3M', 'mainstream', 'New York’ta yalnız yaşayan profesyonel tetikçi Léon, ailesi katledilen 12 yaşındaki Mathilda’yı korur.'],
+      ['tt0114814', 'The Usual Suspects', 1995, ['Suç', 'Dram', 'Gizem'], ['surukleyici', 'dusundurucu'], 106, 8.5, '1.2M', 'popular_alt', 'Bir patlamadan sağ kurtulan tek kişi, gizemli suç lordu Keyser Söze’nin efsanesini polise anlatır.'],
+      ['tt0082096', 'Das Boot', 1981, ['Dram', 'Savaş'], ['surukleyici', 'karanlik'], 149, 8.4, '275K', 'cult', 'İkinci Dünya Savaşı’nda Atlantik’te devriye gezen bir Alman denizaltısı mürettebatının klostrofobik mücadelesi.'],
+      ['tt0091251', 'Come and See', 1985, ['Dram', 'Savaş'], ['dusundurucu', 'karanlik'], 142, 8.4, '115K', 'hidden_gem', 'İkinci Dünya Savaşı sırasında Belarus kırsalında partizanlara katılan genç bir çocuğun savaşın vahşetiyle yüzleşmesi.'],
+      ['tt0081505', 'The Shining', 1980, ['Korku', 'Dram'], ['karanlik', 'dusundurucu'], 146, 8.4, '1.1M', 'cult', 'Kışın kapalı kalan dağ otelinin bakımını üstlenen yazar Jack Torrance giderek akıl sağlığını yitirir.'],
+      ['tt0090605', 'Aliens', 1986, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'karanlik', 'surukleyici'], 137, 8.4, '780K', 'popular_alt', 'Ellen Ripley, uzaylı yaratıklarla bağlantısı kesilen bir koloniye deniz piyadeleriyle geri döner.'],
+      ['tt0086879', 'Amadeus', 1984, ['Biyografi', 'Dram', 'Müzik'], ['dusundurucu', 'duygusal'], 160, 8.4, '435K', 'cult', 'Saray bestecisi Antonio Salieri’nin genç dahi Wolfgang Amadeus Mozart’a duyduğu hayranlık ve kıskançlık.'],
+      ['tt0209144', 'Memento', 2000, ['Gizem', 'Gerilim'], ['dusundurucu', 'surukleyici', 'karanlik'], 113, 8.4, '1.3M', 'cult', 'Kısa süreli hafıza kaybı yaşayan Leonard, eşinin katilini bulmak için notlar ve dövmeler kullanır.'],
+      ['tt0910970', 'WALL·E', 2008, ['Animasyon', 'Macera', 'Aile'], ['umutlu', 'duygusal', 'dusundurucu'], 98, 8.4, '1.2M', 'mainstream', 'Terk edilmiş Dünya’yı temizleyen yalnız robot WALL·E, uzaydan gelen EVE’e âşık olup galaktik bir maceraya atılır.'],
+      ['tt0405094', 'The Lives of Others', 2006, ['Dram', 'Gizem', 'Gerilim'], ['dusundurucu', 'duygusal', 'surukleyici'], 137, 8.4, '415K', 'hidden_gem', '1984 Doğu Berlin’inde bir Stasi ajanı, dinlediği oyun yazarı ve sevgilisinin hayatından derinden etkilenir.'],
+      ['tt0361748', 'Inglourious Basterds', 2009, ['Macera', 'Dram', 'Savaş'], ['heyecanli', 'eglenceli', 'surukleyici'], 153, 8.4, '1.6M', 'mainstream', 'Nazi işgali altındaki Fransa’da bir grup Yahudi-Amerikalı asker ve bir sinema sahibi Üçüncü Reich’a suikast planlar.'],
+      ['tt1345836', 'The Dark Knight Rises', 2012, ['Aksiyon', 'Suç', 'Dram'], ['heyecanli', 'karanlik'], 164, 8.4, '1.8M', 'mainstream', 'Sekiz yıllık sessizliğin ardından Bruce Wayne, Gotham’ı yok etmek isteyen Bane’e karşı pelerini yeniden giyer.'],
+      ['tt2380307', 'Coco', 2017, ['Komedi', 'Fantastik', 'Dram'], ['duygusal', 'umutlu', 'eglenceli'], 105, 8.4, '610K', 'popular_alt', 'Müzisyen olma hayali kuran Miguel, Ölüler Diyarı’na geçerek ailesinin geçmişindeki sırrı keşfeder.'],
+      ['tt4633694', 'Spider-Man: Into the Spider-Verse', 2018, ['Animasyon', 'Aksiyon', 'Macera'], ['heyecanli', 'eglenceli', 'umutlu'], 117, 8.4, '690K', 'mainstream', 'Genç Miles Morales, paralel evrenlerden gelen diğer Örümcek kahramanlarla güçlerini birleştirir.'],
+      ['tt4154796', 'Avengers: Endgame', 2019, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'duygusal'], 181, 8.4, '1.3M', 'mainstream', 'Thanos’un yıkımının ardından hayatta kalan Yenilmezler evreni geri döndürmek için son bir kumar oynar.'],
+      ['tt7286456', 'Joker', 2019, ['Suç', 'Dram'], ['karanlik', 'dusundurucu'], 122, 8.3, '1.5M', 'mainstream', 'Toplum tarafından dışlanan komedyen Arthur Fleck, Gotham sokaklarında kaotik bir sembole dönüşür.'],
+      ['tt15398776', 'Oppenheimer', 2023, ['Dram', 'Biyografi'], ['dusundurucu', 'surukleyici', 'karanlik'], 180, 8.3, '810K', 'mainstream', 'Fizikçi J. Robert Oppenheimer’ın Manhattan Projesi liderliği ve atom bombasının vicdani yükü.'],
+      ['tt0114709', 'Toy Story', 1995, ['Komedi', 'Macera', 'Fantastik'], ['eglenceli', 'umutlu'], 81, 8.3, '1.1M', 'mainstream', 'Sahibi Andy’nin odasına yeni gelen uzay korucusu Buzz Lightyear, kovboy Woody’nin tahtını sarsar.'],
+      ['tt0113277', 'Heat', 1995, ['Aksiyon', 'Suç', 'Dram'], ['surukleyici', 'karanlik'], 170, 8.3, '730K', 'popular_alt', 'Los Angeles’ta usta bir soyguncu ekibi ile onları takıntı haline getiren dedektif karşı karşıya gelir.'],
+      ['tt0119698', 'Princess Mononoke', 1997, ['Animasyon', 'Macera', 'Fantastik'], ['dusundurucu', 'duygusal', 'heyecanli'], 134, 8.3, '445K', 'cult', 'Lanetlenen genç prens Ashitaka, orman tanrıları ile sanayi kasabası arasındaki savaşta barış arar.'],
+      ['tt0119217', 'Good Will Hunting', 1997, ['Dram', 'Romantizm'], ['duygusal', 'umutlu', 'dusundurucu'], 126, 8.3, '1.1M', 'mainstream', 'MIT’de hademelik yapan matematik dehası Will, bir terapistin yardımıyla geçmişiyle yüzleşir.'],
+      ['tt0105236', 'Reservoir Dogs', 1992, ['Suç', 'Gerilim'], ['karanlik', 'surukleyici'], 99, 8.3, '1.1M', 'cult', 'Ters giden bir mücevher soygununun ardından hayatta kalan suçlular aralarındaki muhbiri bulmaya çalışır.'],
+      ['tt0087843', 'Once Upon a Time in America', 1984, ['Suç', 'Dram'], ['karanlik', 'duygusal'], 229, 8.3, '385K', 'cult', 'New York’ta çocukluk arkadaşı olan bir grup gangsterin dostluk, ihanet ve pişmanlıkla örülü yılları.'],
+      ['tt0180093', 'Requiem for a Dream', 2000, ['Dram'], ['karanlik', 'dusundurucu'], 102, 8.3, '910K', 'cult', 'Dört karakterin hayallerine tutunurken bağımlılık sarmalında paramparça oluşunun çarpıcı portresi.'],
+      ['tt0364569', 'Oldboy', 2003, ['Aksiyon', 'Dram', 'Gizem'], ['karanlik', 'surukleyici', 'dusundurucu'], 120, 8.3, '650K', 'cult', '15 yıl boyunca nedenini bilmeden bir odada hapsedilen adam, serbest kalınca intikam peşine düşer.'],
+      ['tt0338013', 'Eternal Sunshine of the Spotless Mind', 2004, ['Dram', 'Romantizm', 'Bilim Kurgu'], ['duygusal', 'dusundurucu'], 108, 8.3, '1.1M', 'cult', 'Ayrıldıkları sevgililerini hafızalarından sildiren bir çift, anılar kaybolurken aşklarını yeniden keşfeder.'],
+      ['tt0211915', 'Amélie', 2001, ['Komedi', 'Romantizm'], ['umutlu', 'eglenceli', 'duygusal'], 122, 8.3, '800K', 'popular_alt', 'Parisli utangaç garson Amélie, çevresindeki insanların hayatlarına gizlice mutluluk dokunuşları yapar.'],
+      ['tt1255953', 'Incendies', 2010, ['Dram', 'Gizem', 'Savaş'], ['dusundurucu', 'karanlik', 'duygusal'], 131, 8.3, '210K', 'hidden_gem', 'İkiz kardeşler, annelerinin vasiyeti üzerine Orta Doğu’ya giderek hiç bilmedikleri aile geçmişini araştırır.'],
+      ['tt2106476', 'The Hunt', 2012, ['Dram'], ['dusundurucu', 'karanlik', 'surukleyici'], 115, 8.3, '375K', 'hidden_gem', 'Küçük bir Danimarka kasabasında yaşayan öğretmen, haksız bir suçlamayla toplu lince maruz kalır.'],
+      ['tt8579674', '1917', 2019, ['Aksiyon', 'Dram', 'Savaş'], ['heyecanli', 'surukleyici', 'duygusal'], 119, 8.2, '695K', 'mainstream', 'Birinci Dünya Savaşı’nda iki İngiliz askeri, 1.600 askerin pusuya düşmesini önlemek için düşman hattını aşar.'],
+      ['tt0120382', 'The Truman Show', 1998, ['Komedi', 'Dram'], ['dusundurucu', 'umutlu', 'eglenceli'], 103, 8.2, '1.2M', 'mainstream', 'Truman Burbank, doğumundan beri tüm hayatının devasa bir stüdyoda canlı yayınlandığından habersizdir.'],
+      ['tt0084787', 'The Thing', 1982, ['Korku', 'Gizem', 'Bilim Kurgu'], ['karanlik', 'surukleyici'], 109, 8.2, '480K', 'cult', 'Antarktika’daki bir araştırma üssünde şekil değiştiren uzaylı bir organizma mürettebatı paranoyaya sürükler.'],
+      ['tt0457430', "Pan's Labyrinth", 2006, ['Dram', 'Fantastik', 'Savaş'], ['karanlik', 'duygusal', 'dusundurucu'], 118, 8.2, '710K', 'popular_alt', '1944 İspanya’sında küçük Ofelia, acımasız üvey babasından kaçıp gizemli bir yeraltı labirentine sığınır.'],
+      ['tt0477348', 'No Country for Old Men', 2007, ['Suç', 'Dram', 'Gerilim'], ['karanlik', 'surukleyici', 'dusundurucu'], 122, 8.2, '1.1M', 'mainstream', 'Çölde iki milyon dolar bulan bir avcının peşine durdurulamaz tetikçi Anton Chigurh düşer.'],
+      ['tt1130884', 'Shutter Island', 2010, ['Gizem', 'Dram'], ['surukleyici', 'dusundurucu', 'karanlik'], 138, 8.2, '1.5M', 'popular_alt', '1954 yılında iki dedektif, bir adadaki akıl hastanesinden kaybolan hastayı soruşturmaya gider.'],
+      ['tt10272386', 'The Father', 2020, ['Dram', 'Gizem'], ['duygusal', 'dusundurucu'], 97, 8.2, '200K', 'hidden_gem', 'Demansla mücadele eden yaşlı bir adamın zihnindeki gerçeklik ve zaman algısının çözülüşü.'],
+      ['tt29623480', 'The Wild Robot', 2024, ['Animasyon', 'Macera', 'Aile'], ['umutlu', 'duygusal', 'eglenceli'], 102, 8.2, '115K', 'popular_alt', 'Issız bir adaya düşen akıllı robot Roz, yavru bir kazı büyütürken doğayla bağ kurar.'],
+      ['tt0083658', 'Blade Runner', 1982, ['Bilim Kurgu', 'Dram', 'Gerilim'], ['karanlik', 'dusundurucu'], 117, 8.1, '840K', 'cult', '2019 Los Angeles’ında dedektif Rick Deckard, dünyaya kaçan dört yapay insanı yakalamakla görevlendirilir.'],
+      ['tt0081398', 'Raging Bull', 1980, ['Biyografi', 'Dram', 'Spor'], ['karanlik', 'duygusal'], 129, 8.1, '385K', 'cult', 'Orta sıklet boks şampiyonu Jake LaMotta’nın ringdeki zaferleri ve özel hayatındaki öfke sarmalı.'],
+      ['tt0092005', 'Stand by Me', 1986, ['Macera', 'Dram'], ['duygusal', 'umutlu'], 89, 8.1, '450K', 'popular_alt', 'Dört çocukluk arkadaşı, kayıp bir çocuğun izini sürmek için çıktıkları yolculukta büyümeyi öğrenir.'],
+      ['tt0096283', 'My Neighbor Totoro', 1988, ['Animasyon', 'Aile', 'Fantastik'], ['umutlu', 'eglenceli'], 86, 8.1, '390K', 'popular_alt', 'Kırsala taşınan iki küçük kız kardeş, yakındaki ormanda yaşayan sevimli orman ruhlarıyla tanışır.'],
+      ['tt0112471', 'Before Sunrise', 1995, ['Dram', 'Romantizm'], ['duygusal', 'umutlu', 'dusundurucu'], 101, 8.1, '350K', 'hidden_gem', 'Trende tanışan genç bir Amerikalı ve Fransız kadın, Viyana sokaklarında sabaha kadar süren unutulmaz bir gece geçirir.'],
+      ['tt0116282', 'Fargo', 1996, ['Suç', 'Dram', 'Gerilim'], ['karanlik', 'eglenceli', 'surukleyici'], 98, 8.1, '740K', 'popular_alt', 'Borç içindeki bir araba satıcısının eşini kaçırtma planı, karlı Minnesota’da cinayetler zincirine dönüşür.'],
+      ['tt0117951', 'Trainspotting', 1996, ['Dram'], ['karanlik', 'eglenceli'], 93, 8.1, '735K', 'cult', 'Edinburgh’da eroin bağımlısı bir grup gencin kaotik, kara mizah dolu hayatı.'],
+      ['tt0118715', 'The Big Lebowski', 1998, ['Komedi', 'Suç'], ['eglenceli', 'umutlu'], 117, 8.1, '875K', 'cult', 'Bowling tutkunu tembel “Ahbap” Lebowski, isim benzerliği yüzünden zengin bir adamın fidye işine karışır.'],
+      ['tt0212720', 'In the Mood for Love', 2000, ['Dram', 'Romantizm'], ['duygusal', 'dusundurucu'], 98, 8.1, '175K', 'hidden_gem', '1962 Hong Kong’unda aynı binaya taşınan iki komşu, eşlerinin birbirleriyle ilişkisi olduğunu fark eder.'],
+      ['tt0264464', 'Catch Me If You Can', 2002, ['Biyografi', 'Suç', 'Dram'], ['eglenceli', 'surukleyici', 'heyecanli'], 141, 8.1, '1.1M', 'mainstream', 'Henüz 19 yaşına gelmeden milyonlarca dolarlık çek sahtekârlığı yapan Frank Abagnale Jr.’ın FBI ile kovalamacası.'],
+      ['tt0381681', 'Before Sunset', 2004, ['Dram', 'Romantizm'], ['duygusal', 'dusundurucu'], 80, 8.1, '295K', 'hidden_gem', 'Viyana’daki geceden dokuz yıl sonra Jesse ve Céline, Paris’te yalnızca birkaç saatliğine yeniden buluşur.'],
+      ['tt0434409', 'V for Vendetta', 2005, ['Aksiyon', 'Dram', 'Bilim Kurgu'], ['dusundurucu', 'heyecanli', 'karanlik'], 132, 8.1, '1.2M', 'popular_alt', 'Totaliter bir gelecek İngiltere’sinde maskeli özgürlük savaşçısı V, halkı ayaklanmaya çağırır.'],
+      ['tt1291584', 'Warrior', 2011, ['Aksiyon', 'Dram', 'Spor'], ['duygusal', 'heyecanli', 'surukleyici'], 140, 8.1, '505K', 'popular_alt', 'Yıllardır görüşmeyen iki kardeş, büyük ödüllü karma dövüş sanatları turnuvasında karşı karşıya gelir.'],
+      ['tt1392214', 'Prisoners', 2013, ['Suç', 'Dram', 'Gizem'], ['karanlik', 'surukleyici'], 153, 8.1, '835K', 'popular_alt', 'Kızı ve arkadaşı kaybolan bir baba, polisin yetersiz kaldığını düşününce adaleti kendi sağlamaya kalkar.'],
+      ['tt2267998', 'Gone Girl', 2014, ['Dram', 'Gizem', 'Gerilim'], ['surukleyici', 'karanlik', 'dusundurucu'], 149, 8.1, '1.1M', 'mainstream', 'Evlilik yıldönümlerinde eşi gizemli şekilde ortadan kaybolan Nick, medyanın ve polisin bir numaralı şüphelisi olur.'],
+      ['tt2278388', 'The Grand Budapest Hotel', 2014, ['Macera', 'Komedi', 'Suç'], ['eglenceli', 'umutlu'], 99, 8.1, '905K', 'popular_alt', 'İki savaş arası Avrupa’sında efsanevi otel görevlisi Gustave H. ve sadık komi Zero’nun hırsızlık ve miras macerası.'],
+      ['tt1392190', 'Mad Max: Fury Road', 2015, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'surukleyici'], 120, 8.1, '1.1M', 'mainstream', 'Kıyamet sonrası çorak topraklarda Imperator Furiosa ve Max, zalim diktatör Immortan Joe’dan kaçar.'],
+      ['tt5323662', 'A Silent Voice', 2016, ['Animasyon', 'Dram', 'Romantizm'], ['duygusal', 'umutlu'], 130, 8.1, '110K', 'hidden_gem', 'Ortaokulda işitme engelli sınıf arkadaşına zorbalık yapan genç, yıllar sonra pişmanlıkla af dilemeye çalışır.'],
+      ['tt3315342', 'Logan', 2017, ['Aksiyon', 'Dram', 'Bilim Kurgu'], ['duygusal', 'karanlik', 'heyecanli'], 137, 8.1, '860K', 'popular_alt', 'Güçleri zayıflayan yaşlı Wolverine, genç bir mutant kızı güvenli sınıra ulaştırmak için son yolculuğuna çıkar.'],
+      ['tt8613070', 'Portrait of a Lady on Fire', 2019, ['Dram', 'Romantizm'], ['duygusal', 'dusundurucu'], 122, 8.1, '115K', 'hidden_gem', '18. yüzyıl Fransa’sında genç bir ressam, evlenmek üzere olan bir kadının portresini gizlice çizmekle görevlendirilir.'],
+      ['tt0246578', 'Donnie Darko', 2001, ['Dram', 'Gizem', 'Bilim Kurgu'], ['dusundurucu', 'karanlik'], 113, 8.0, '865K', 'cult', 'Uçak motorunun odasına düşmesinden kıl payı kurtulan genç Donnie, dünyanın sonuna 28 gün kaldığını söyleyen figür görür.'],
+      ['tt0947798', 'Black Swan', 2010, ['Dram', 'Gerilim'], ['karanlik', 'surukleyici'], 108, 8.0, '840K', 'popular_alt', 'Kuğu Gölü balesinde başrolü kapan mükemmeliyetçi balerin Nina, yeni rakibinin baskısıyla gerçeklikten kopar.'],
+      ['tt1798709', 'Her', 2013, ['Dram', 'Romantizm', 'Bilim Kurgu'], ['duygusal', 'dusundurucu', 'umutlu'], 126, 8.0, '685K', 'popular_alt', 'Yalnız bir yazar, gelişmiş yapay zekâ işletim sistemi Samantha ile derin ve beklenmedik bir aşk yaşar.'],
+      ['tt3783958', 'La La Land', 2016, ['Komedi', 'Dram', 'Romantizm'], ['duygusal', 'eglenceli', 'umutlu'], 128, 8.0, '695K', 'popular_alt', 'Los Angeles’ta hayallerinin peşinden koşan bir caz piyanisti ile genç oyuncunun tutkulu ama zorlu aşkı.'],
+      ['tt1856101', 'Blade Runner 2049', 2017, ['Aksiyon', 'Dram', 'Gizem'], ['dusundurucu', 'karanlik'], 164, 8.0, '685K', 'popular_alt', 'Genç Blade Runner K, toplumu kaosa sürükleyebilecek eski bir sırrı keşfedince Rick Deckard’ı aramaya başlar.'],
+      ['tt1160419', 'Dune: Part One', 2021, ['Bilim Kurgu', 'Macera', 'Dram'], ['heyecanli', 'dusundurucu', 'surukleyici'], 155, 8.0, '895K', 'mainstream', 'Genç Paul Atreides, evrenin en değerli maddesine ev sahipliği yapan tehlikeli çöl gezegeni Arrakis’e gider.'],
+      ['tt0206634', 'Children of Men', 2006, ['Bilim Kurgu', 'Dram', 'Gerilim'], ['surukleyici', 'karanlik', 'dusundurucu'], 109, 7.9, '540K', 'popular_alt', 'İnsanlığın üreme yetisini yitirdiği karanlık gelecekte, mucizevi biçimde hamile kalan bir kadını güvenli limana ulaştırma görevi.'],
+      ['tt2543164', 'Arrival', 2016, ['Dram', 'Gizem', 'Bilim Kurgu'], ['dusundurucu', 'duygusal', 'surukleyici'], 116, 7.9, '790K', 'popular_alt', 'Dünyaya inen gizemli uzay gemilerinin dilini çözmekle görevlendirilen dilbilimci Louise Banks zaman kavramını yeniden keşfeder.'],
+      ['tt8946378', 'Knives Out', 2019, ['Komedi', 'Suç', 'Dram'], ['eglenceli', 'surukleyici'], 130, 7.9, '795K', 'mainstream', 'Ünlü polisiye yazarının şüpheli ölümünün ardından eksantrik dedektif Benoit Blanc tüm aileyi sorgular.'],
+      ['tt0780536', 'In Bruges', 2008, ['Komedi', 'Suç', 'Dram'], ['eglenceli', 'karanlik', 'dusundurucu'], 107, 7.9, '470K', 'hidden_gem', 'Başarısız bir işin ardından Belçika’nın masalsı Bruges kentine gönderilen iki tetikçi patronlarının emrini bekler.'],
+      ['tt2209418', 'Before Midnight', 2013, ['Dram', 'Romantizm'], ['duygusal', 'dusundurucu'], 109, 7.9, '180K', 'hidden_gem', 'Tanışmalarından on sekiz yıl sonra Jesse ve Céline, Yunanistan tatilinde ilişkilerinin gerçekleriyle yüzleşir.'],
+      ['tt0120338', 'Titanic', 1997, ['Dram', 'Romantizm'], ['duygusal', 'heyecanli'], 194, 7.9, '1.3M', 'mainstream', 'Farklı toplumsal sınıflardan iki gencin talihsiz ilk yolculuğuna çıkan dev transatlantikteki ölümsüz aşkı.'],
+      ['tt0780504', 'Drive', 2011, ['Aksiyon', 'Dram'], ['karanlik', 'surukleyici'], 100, 7.8, '715K', 'cult', 'Gündüzleri dublörlük, geceleri soygun şoförlüğü yapan sessiz adam, komşusunu korumak için mafyaya savaş açar.'],
+      ['tt2872718', 'Nightcrawler', 2014, ['Suç', 'Dram', 'Gerilim'], ['karanlik', 'surukleyici', 'dusundurucu'], 117, 7.8, '585K', 'popular_alt', 'Los Angeles’ta gece suç haberciliğine başlayan hırslı Lou Bloom, etik sınırları tamamen ortadan kaldırır.'],
+      ['tt2194499', 'About Time', 2013, ['Komedi', 'Dram', 'Fantastik'], ['umutlu', 'duygusal', 'eglenceli'], 123, 7.8, '400K', 'popular_alt', 'Zaman yolculuğu yapabildiğini öğrenen Tim, bu yeteneğini hayatını ve aşkını güzelleştirmek için kullanır.'],
+      ['tt5052448', 'Get Out', 2017, ['Korku', 'Gizem'], ['surukleyici', 'dusundurucu', 'karanlik'], 104, 7.8, '725K', 'popular_alt', 'Sevgilisinin ailesiyle hafta sonu tanışmaya giden Chris, malikânede rahatsız edici bir sır keşfeder.'],
+      ['tt5726616', 'Call Me by Your Name', 2017, ['Dram', 'Romantizm'], ['duygusal', 'umutlu'], 132, 7.8, '330K', 'popular_alt', '1983 yazında Kuzey İtalya’da 17 yaşındaki Elio ile babasının Amerikalı asistanı arasında unutulmaz bir bağ doğar.'],
+      ['tt6710474', 'Everything Everywhere All at Once', 2022, ['Aksiyon', 'Macera', 'Komedi'], ['eglenceli', 'dusundurucu', 'duygusal'], 139, 7.8, '555K', 'mainstream', 'Vergi dairesindeki sıradan bir gün, orta yaşlı bir annenin çoklu evreni kurtarma macerasına dönüşür.'],
+      ['tt1877830', 'The Batman', 2022, ['Aksiyon', 'Suç', 'Dram'], ['karanlik', 'surukleyici'], 176, 7.8, '845K', 'mainstream', 'Suçla savaşının ikinci yılındaki Batman, Gotham’ın yozlaşmış seçkinlerini hedef alan Riddler’ın izini sürer.'],
+      ['tt13238346', 'Past Lives', 2023, ['Dram', 'Romantizm'], ['duygusal', 'dusundurucu'], 106, 7.8, '155K', 'hidden_gem', 'Çocukluk aşkı olan Nora ve Hae Sung, yıllar sonra New York’ta bir hafta boyunca kader ve seçimler üzerine yüzleşir.'],
+      ['tt0756683', 'The Man from Earth', 2007, ['Dram', 'Bilim Kurgu'], ['dusundurucu'], 87, 7.8, '225K', 'hidden_gem', 'Taşınmak üzere olan bir profesör, veda gecesinde meslektaşlarına 14.000 yıldır yaşadığını iddia eder.'],
+      ['tt1182345', 'Moon', 2009, ['Dram', 'Gizem', 'Bilim Kurgu'], ['dusundurucu', 'karanlik'], 97, 7.8, '385K', 'hidden_gem', 'Ay’daki maden istasyonunda üç yıllık yalnız görevinin sonuna yaklaşan astronot Sam sarsıcı bir gerçeği keşfeder.'],
+      ['tt0098635', 'When Harry Met Sally...', 1989, ['Komedi', 'Dram', 'Romantizm'], ['eglenceli', 'umutlu', 'duygusal'], 95, 7.7, '245K', 'popular_alt', 'Kadın ve erkeğin gerçekten arkadaş kalıp kalamayacağını tartışan Harry ve Sally’nin yıllara yayılan hikâyesi.'],
+      ['tt1045658', 'Silver Linings Playbook', 2012, ['Komedi', 'Dram', 'Romantizm'], ['umutlu', 'duygusal', 'eglenceli'], 122, 7.7, '755K', 'popular_alt', 'Zor bir dönemin ardından hayatını toparlamaya çalışan Pat, en az kendisi kadar yaralı Tiffany ile dans yarışmasına hazırlanır.'],
+      ['tt0470752', 'Ex Machina', 2015, ['Dram', 'Gizem', 'Bilim Kurgu'], ['dusundurucu', 'karanlik', 'surukleyici'], 108, 7.7, '605K', 'popular_alt', 'Genç bir yazılımcı, insansı yapay zekâ Ava’nın gerçek bilince sahip olup olmadığını test etmek için izole bir tesise davet edilir.'],
+      ['tt0485947', 'Mr. Nobody', 2009, ['Dram', 'Fantastik', 'Bilim Kurgu'], ['dusundurucu', 'duygusal'], 141, 7.7, '250K', 'hidden_gem', '2092 yılında dünyadaki son ölümlü insan olan Nemo, çocukluğunda verdiği farklı kararların paralel hayatlarını hatırlar.'],
+      ['tt11813216', 'The Banshees of Inisherin', 2022, ['Komedi', 'Dram'], ['dusundurucu', 'karanlik', 'eglenceli'], 114, 7.7, '275K', 'popular_alt', 'İrlanda açıklarındaki ıssız bir adada Colm, ömürlük dostu Pádraic ile arkadaşlığını aniden bitirmeye karar verir.'],
+      ['tt17009710', 'Anatomy of a Fall', 2023, ['Suç', 'Dram', 'Gerilim'], ['dusundurucu', 'surukleyici'], 152, 7.7, '165K', 'hidden_gem', 'Dağ evinin önünde ölü bulunan kocasının ardından ünlü yazar Sandra, soğukkanlı bir mahkeme sürecinde yargılanır.'],
+      ['tt0829482', 'Superbad', 2007, ['Komedi'], ['eglenceli'], 113, 7.6, '650K', 'popular_alt', 'Üniversiteye ayrılmadan önce unutulmaz bir parti gecesi yaşamak isteyen iki yakın lise arkadaşının kaotik macerası.'],
+      ['tt19770238', 'Aftersun', 2022, ['Dram'], ['duygusal', 'dusundurucu'], 102, 7.6, '125K', 'hidden_gem', 'Sophie, babasıyla 1990’ların sonunda Türkiye’de geçirdiği yaz tatilinin hatıralarını yıllar sonra yeniden anlamlandırır.'],
+      ['tt7784604', 'Hereditary', 2018, ['Korku', 'Dram', 'Gizem'], ['karanlik', 'surukleyici'], 127, 7.3, '410K', 'cult', 'Büyükannelerinin ölümünün ardından Graham ailesi, kan bağlarıyla aktarılan karanlık bir mirasla yüzleşir.'],
+      ['tt2866360', 'Coherence', 2013, ['Bilim Kurgu', 'Gizem'], ['dusundurucu', 'surukleyici'], 89, 7.2, '155K', 'hidden_gem', 'Bir kuyruklu yıldızın geçtiği akşam yemeğinde buluşan sekiz arkadaş, gerçekliğin dallanıp budaklandığını fark eder.'],
+      ['tt17526714', 'The Substance', 2024, ['Dram', 'Korku', 'Bilim Kurgu'], ['karanlik', 'dusundurucu', 'surukleyici'], 141, 7.2, '230K', 'popular_alt', 'Gözden düşen bir televizyon yıldızı, kendisinin daha genç ve kusursuz bir versiyonunu yaratan gizemli bir madde kullanır.'],
+      ['tt1745960', 'Top Gun: Maverick', 2022, ['Aksiyon', 'Dram'], ['heyecanli', 'surukleyici'], 130, 8.2, '740K', 'mainstream', 'Otuz yılı aşkın hizmetin ardından Pete “Maverick” Mitchell, seçkin pilotları imkânsız bir göreve hazırlar.'],
+      ['tt0107290', 'Jurassic Park', 1993, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'eglenceli'], 127, 8.2, '1.1M', 'mainstream', 'Klonlanmış dinozorlarla dolu tema parkında güvenlik sistemleri çökünce ziyaretçiler hayatta kalma savaşı verir.'],
+      ['tt0103064', 'Terminator 2: Judgment Day', 1991, ['Aksiyon', 'Bilim Kurgu'], ['heyecanli', 'surukleyici'], 137, 8.6, '1.2M', 'mainstream', 'Gelecekten gönderilen yeniden programlanmış bir T-800, genç John Connor’ı sıvı metal suikastçı T-1000’den korur.'],
+      ['tt0076759', 'Star Wars: Episode IV - A New Hope', 1977, ['Aksiyon', 'Macera', 'Fantastik'], ['heyecanli', 'umutlu', 'eglenceli'], 121, 8.6, '1.5M', 'mainstream', 'Genç Luke Skywalker, Prenses Leia’yı kurtarmak ve Ölüm Yıldızı’nı yok etmek için asi güçlere katılır.'],
+      ['tt0050083', '12 Angry Men', 1957, ['Suç', 'Dram'], ['dusundurucu', 'surukleyici'], 96, 9.0, '890K', 'cult', 'Bir cinayet davasında on iki jüri üyesi, tek bir üyenin makul şüphesi üzerine kararlarını yeniden sorgular.'],
+      ['tt0071562', 'The Godfather Part II', 1974, ['Suç', 'Dram'], ['karanlik', 'dusundurucu', 'surukleyici'], 202, 9.0, '1.4M', 'mainstream', 'Genç Vito Corleone’nin yükselişi ile oğlu Michael’ın imparatorluğu koruma mücadelesi paralel anlatılır.'],
+      ['tt0108052', "Schindler's List", 1993, ['Biyografi', 'Dram', 'Tarih'], ['duygusal', 'karanlik', 'umutlu'], 195, 9.0, '1.5M', 'mainstream', 'Sanayici Oskar Schindler, İkinci Dünya Savaşı sırasında fabrikasında çalıştırarak binden fazla Yahudi’nin hayatını kurtarır.'],
+      ['tt0167261', 'The Lord of the Rings: The Two Towers', 2002, ['Fantastik', 'Macera', 'Dram'], ['heyecanli', 'surukleyici'], 179, 8.8, '1.8M', 'mainstream', 'Kardeşlik dağılırken Frodo ve Sam Gollum’un rehberliğinde Mordor’a ilerler; Aragorn ise Miğfer Dibi’ni savunur.'],
+      ['tt0073486', "One Flew Over the Cuckoo's Nest", 1975, ['Dram'], ['dusundurucu', 'duygusal', 'eglenceli'], 133, 8.7, '1.1M', 'cult', 'Hapis cezasından kaçmak için akıl hastanesine yatan asi McMurphy, katı Hemşire Ratched’ın düzenine baş kaldırır.'],
+      ['tt0047478', 'Seven Samurai', 1954, ['Aksiyon', 'Dram'], ['heyecanli', 'dusundurucu', 'surukleyici'], 207, 8.6, '375K', 'cult', 'Haydutların yağmasından bıkan yoksul bir Japon köyü, kendilerini korumaları için yedi usta samuray kiralar.'],
+      ['tt0038650', "It's a Wonderful Life", 1946, ['Dram', 'Aile', 'Fantastik'], ['umutlu', 'duygusal'], 130, 8.6, '510K', 'cult', 'Umutsuzluğa kapılan George Bailey’ye bir koruyucu melek, hiç doğmamış olsaydı kasabasının nasıl olacağını gösterir.'],
+      ['tt0064116', 'Once Upon a Time in the West', 1968, ['Dram', 'Western'], ['surukleyici', 'karanlik'], 166, 8.5, '360K', 'cult', 'Demiryolu inşaatı ortasında gizemli armonikalı yabancı ve acımasız bir tetikçi aynı toprak için çarpışır.'],
+      ['tt0054215', 'Psycho', 1960, ['Korku', 'Gizem', 'Gerilim'], ['karanlik', 'surukleyici'], 109, 8.5, '735K', 'cult', 'Patronundan para çalıp kaçan sekreter Marion Crane, ıssız Bates Moteli’nde gecelemeye karar verir.'],
+      ['tt0047396', 'Rear Window', 1954, ['Gizem', 'Gerilim'], ['surukleyici', 'dusundurucu'], 112, 8.5, '535K', 'cult', 'Bacağı kırıldığı için tekerlekli sandalyeye mahkûm kalan fotoğrafçı, karşı komşusunun cinayet işlediğinden şüphelenir.'],
+      ['tt0078748', 'Alien', 1979, ['Korku', 'Bilim Kurgu'], ['karanlik', 'surukleyici'], 117, 8.5, '980K', 'cult', 'Uzay yük gemisi Nostromo’nun mürettebatı, keşfettikleri ölümcül uzaylı yaratıkla kapalı gemide kapana kısılır.'],
+      ['tt0078788', 'Apocalypse Now', 1979, ['Dram', 'Gizem', 'Savaş'], ['karanlik', 'dusundurucu'], 147, 8.4, '725K', 'cult', 'Vietnam Savaşı sırasında Yüzbaşı Willard, nehir boyunca ilerleyip aklını yitiren Albay Kurtz’ü bulmakla görevlendirilir.'],
+      ['tt0057012', 'Dr. Strangelove', 1964, ['Komedi', 'Savaş'], ['eglenceli', 'dusundurucu'], 95, 8.4, '530K', 'cult', 'Dengesiz bir generalin Sovyetler Birliği’ne nükleer saldırı emri vermesiyle savaş odasında kara mizah dolu kriz patlar.'],
+      ['tt0034583', 'Casablanca', 1942, ['Dram', 'Romantizm', 'Savaş'], ['duygusal', 'dusundurucu'], 102, 8.5, '620K', 'cult', 'İkinci Dünya Savaşı’nda Kazablanka’da gece kulübü işleten Rick, eski aşkı ve direniş lideri kocasıyla karşılaşır.'],
+      ['tt0053125', 'North by Northwest', 1959, ['Aksiyon', 'Macera', 'Gizem'], ['heyecanli', 'surukleyici', 'eglenceli'], 136, 8.3, '355K', 'cult', 'Masum bir reklamcı, yanlışlıkla gizli ajan sanılınca ülke çapında nefes kesen bir kovalamacanın içine düşer.'],
+      ['tt0052357', 'Vertigo', 1958, ['Gizem', 'Romantizm', 'Gerilim'], ['dusundurucu', 'karanlik'], 128, 8.3, '435K', 'cult', 'Yükseklik korkusu olan eski dedektif Scottie, takip ettiği gizemli kadına takıntılı bir aşkla bağlanır.'],
+      ['tt0062622', '2001: A Space Odyssey', 1968, ['Macera', 'Bilim Kurgu'], ['dusundurucu'], 149, 8.3, '735K', 'cult', 'Gizemli siyah monolitin izinde Jüpiter’e giden uzay gemisinde yapay zekâ HAL 9000 kontrolden çıkar.'],
+      ['tt0075314', 'Taxi Driver', 1976, ['Suç', 'Dram'], ['karanlik', 'dusundurucu'], 114, 8.2, '945K', 'cult', 'Uykusuzluk çeken Vietnam gazisi Travis Bickle, geceleri New York sokaklarında taksi sürerken şehrin yozlaşmasına öfkelenir.'],
+      ['tt0056592', 'To Kill a Mockingbird', 1962, ['Suç', 'Dram'], ['dusundurucu', 'duygusal', 'umutlu'], 129, 8.3, '340K', 'cult', 'Büyük Buhran dönemi Alabama’sında avukat Atticus Finch, haksız yere suçlanan siyahi bir adamı savunur.'],
+      ['tt0066921', 'A Clockwork Orange', 1971, ['Suç', 'Bilim Kurgu'], ['karanlik', 'dusundurucu'], 136, 8.3, '895K', 'cult', 'Şiddet tutkunu genç Alex, hapisten çıkmak için özgür iradesini elinden alan deneysel bir tedaviye katılır.'],
+      ['tt0093058', 'Full Metal Jacket', 1987, ['Dram', 'Savaş'], ['karanlik', 'dusundurucu'], 116, 8.3, '805K', 'cult', 'Amerikan deniz piyadelerinin acımasız eğitim kampından Vietnam cephesine uzanan sarsıcı dönüşümü.'],
+      ['tt0086250', 'Scarface', 1983, ['Suç', 'Dram'], ['karanlik', 'heyecanli', 'surukleyici'], 170, 8.3, '935K', 'mainstream', 'Kübalı mülteci Tony Montana, 1980’lerin Miami’sinde acımasızlığıyla kokain imparatorluğunun zirvesine tırmanır.'],
+      ['tt0053604', 'The Apartment', 1960, ['Komedi', 'Dram', 'Romantizm'], ['duygusal', 'eglenceli', 'umutlu'], 125, 8.3, '205K', 'cult', 'Terfi almak için dairesini şirket yöneticilerine ödünç veren Bud, aşık olduğu asansör görevlisinin sırrını öğrenir.'],
+      ['tt0097576', 'Indiana Jones and the Last Crusade', 1989, ['Aksiyon', 'Macera'], ['heyecanli', 'eglenceli'], 127, 8.2, '825K', 'mainstream', 'Indiana Jones, kaybolan babasını bulmak ve Kutsal Kâse’yi Nazilerden önce ele geçirmek için yola çıkar.'],
+      ['tt0082971', 'Raiders of the Lost Ark', 1981, ['Aksiyon', 'Macera'], ['heyecanli', 'eglenceli'], 115, 8.4, '1.0M', 'mainstream', 'Arkeolog Indiana Jones, mistik güçlere sahip Ahit Sandığı’nı bulmak için dünyayı dolaşır.'],
+      ['tt0071853', 'Monty Python and the Holy Grail', 1975, ['Macera', 'Komedi', 'Fantastik'], ['eglenceli'], 91, 8.2, '580K', 'cult', 'Kral Arthur ve şövalyelerinin absürt esprilerle dolu Kutsal Kâse arayışı.'],
+      ['tt0055630', 'Yojimbo', 1961, ['Aksiyon', 'Dram', 'Gerilim'], ['surukleyici', 'eglenceli'], 110, 8.2, '135K', 'cult', 'Kurnaz bir rōnin, iki rakip çetenin hüküm sürdüğü kasabaya gelip iki tarafı birbirine düşürür.'],
+      ['tt0042876', 'Rashomon', 1950, ['Suç', 'Dram', 'Gizem'], ['dusundurucu'], 88, 8.2, '185K', 'cult', 'Ormanda işlenen bir samuray cinayeti, dört farklı tanığın çelişkili anlatımlarıyla aktarılır.'],
+      ['tt0056058', 'Harakiri', 1962, ['Aksiyon', 'Dram', 'Gizem'], ['dusundurucu', 'karanlik', 'duygusal'], 133, 8.6, '75K', 'hidden_gem', 'Yaşlı bir samuray, onurlu ölüm ritüeli istemek için geldiği klan malikânesinde acı bir intikam hikâyesi anlatır.'],
+      ['tt0045152', "Singin' in the Rain", 1952, ['Komedi', 'Müzikal', 'Romantizm'], ['eglenceli', 'umutlu'], 103, 8.3, '265K', 'cult', 'Sessiz sinemadan sesli sinemaya geçiş döneminde bir yıldızın ve genç bir oyuncunun neşeli hikâyesi.'],
+      ['tt0032553', 'The Great Dictator', 1940, ['Komedi', 'Dram', 'Savaş'], ['dusundurucu', 'eglenceli', 'umutlu'], 125, 8.4, '245K', 'cult', 'Charlie Chaplin, acımasız bir diktatör ile ona ikizi kadar benzeyen Yahudi bir berberi aynı anda canlandırır.'],
+      ['tt0027977', 'Modern Times', 1936, ['Komedi', 'Dram', 'Romantizm'], ['eglenceli', 'umutlu', 'dusundurucu'], 87, 8.5, '265K', 'cult', 'Şarlo, sanayileşen modern dünyada montaj hattının temposuna ayak uydurmaya çalışırken sevgi ve özgürlük arar.'],
+      ['tt0021749', 'City Lights', 1931, ['Komedi', 'Dram', 'Romantizm'], ['duygusal', 'umutlu', 'eglenceli'], 87, 8.5, '205K', 'cult', 'Şarlo, görme engelli çiçekçi kızın ameliyat parasını bulabilmek için her türlü işe girer.'],
+      ['tt0118849', 'Children of Heaven', 1997, ['Dram', 'Aile', 'Spor'], ['duygusal', 'umutlu'], 89, 8.2, '85K', 'hidden_gem', 'Tahran’da kız kardeşinin ayakkabılarını kaybeden küçük Ali, tek çift ayakkabıyı paylaşmak zorunda kalır.'],
+      ['tt1832382', 'A Separation', 2011, ['Dram'], ['dusundurucu', 'duygusal', 'surukleyici'], 123, 8.3, '265K', 'hidden_gem', 'Boşanma aşamasındaki İranlı bir çiftin kararı, aileyi ahlaki ve hukuki bir çıkmazın içine sürükler.'],
+      ['tt0353969', 'Memories of Murder', 2003, ['Suç', 'Dram', 'Gizem'], ['karanlik', 'surukleyici', 'dusundurucu'], 132, 8.1, '230K', 'cult', '1986 Güney Kore’sinde taşra dedektifleri, ülkenin ilk seri cinayet vakasını çözmeye çalışır.'],
+      ['tt1190539', 'The Chaser', 2008, ['Aksiyon', 'Suç', 'Gerilim'], ['karanlik', 'surukleyici'], 125, 8.2, '75K', 'hidden_gem', 'Eski bir polis, kaybolan kadın çalışanlarının izini sürerken Seul sokaklarında acımasız bir katille yarışır.'],
+      ['tt1527788', 'The Man from Nowhere', 2010, ['Aksiyon', 'Suç', 'Gerilim'], ['heyecanli', 'karanlik', 'duygusal'], 119, 7.7, '78K', 'hidden_gem', 'Geçmişini gizleyen sessiz bir rehineci, kaçırılan küçük komşu kızını kurtarmak için mafyayı karşısına alır.'],
+      ['tt4016934', 'The Handmaiden', 2016, ['Dram', 'Romantizm', 'Gerilim'], ['surukleyici', 'dusundurucu', 'karanlik'], 145, 8.1, '180K', 'popular_alt', '1930’ların Kore’sinde zengin bir Japon varisi dolandırmak için tutulan hizmetçi beklenmedik bir aşka kapılır.'],
+      ['tt5700672', 'Train to Busan', 2016, ['Aksiyon', 'Korku', 'Gerilim'], ['heyecanli', 'surukleyici', 'duygusal'], 118, 7.6, '265K', 'popular_alt', 'Seul’den Busan’a giden hızlı trende zombi salgını patlak verince yolcular vagonlarda hayatta kalmaya çalışır.'],
+      ['tt0245712', 'Amores Perros', 2000, ['Dram', 'Gerilim'], ['karanlik', 'duygusal', 'surukleyici'], 154, 8.1, '260K', 'cult', 'Mexico City’de meydana gelen şiddetli bir trafik kazası üç farklı sosyal sınıftan insanın hayatını kesiştirir.'],
+      ['tt0449059', 'Little Miss Sunshine', 2006, ['Komedi', 'Dram'], ['eglenceli', 'umutlu', 'duygusal'], 101, 7.8, '530K', 'popular_alt', 'Sorunlu ama sevgi dolu Hoover ailesi, küçük kızlarını güzellik yarışmasına yetiştirmek için eski minibüsle yola çıkar.'],
+      ['tt0993846', 'The Wolf of Wall Street', 2013, ['Biyografi', 'Komedi', 'Suç'], ['eglenceli', 'surukleyici', 'heyecanli'], 180, 8.2, '1.6M', 'mainstream', 'Borsacı Jordan Belfort’un Wall Street’teki aşırılıklarla dolu yükselişi ve federal soruşturmayla çöküşü.'],
+      ['tt0268978', 'A Beautiful Mind', 2001, ['Biyografi', 'Dram'], ['duygusal', 'dusundurucu', 'umutlu'], 135, 8.2, '1.0M', 'mainstream', 'Nobel ödüllü matematikçi John Nash’in parlak akademik kariyeri ve şizofreniyle mücadelesi.'],
+      ['tt1049413', 'Up', 2009, ['Animasyon', 'Macera', 'Komedi'], ['duygusal', 'umutlu', 'eglenceli'], 96, 8.3, '1.1M', 'mainstream', '78 yaşındaki Carl, evine binlerce balon bağlayarak eşiyle hayalini kurduğu Güney Amerika şelalesine uçar.'],
+      ['tt2096673', 'Inside Out', 2015, ['Animasyon', 'Macera', 'Komedi'], ['duygusal', 'umutlu', 'eglenceli'], 95, 8.1, '825K', 'mainstream', 'Yeni bir şehre taşınan küçük Riley’nin zihnindeki Neşe, Üzüntü, Öfke, Korku ve Tiksinti duygularının hikâyesi.'],
+      ['tt0892769', 'How to Train Your Dragon', 2010, ['Animasyon', 'Aksiyon', 'Macera'], ['heyecanli', 'umutlu', 'eglenceli'], 98, 8.1, '820K', 'mainstream', 'Ejderha avcısı bir Viking köyünde yaşayan genç Hiccup, yaralı bir Gece Öfkesi ejderhasıyla dost olur.'],
+      ['tt0382932', 'Ratatouille', 2007, ['Animasyon', 'Komedi', 'Aile'], ['umutlu', 'eglenceli'], 111, 8.1, '845K', 'mainstream', 'Büyük bir şef olma hayali kuran fare Remy, Paris’in ünlü restoranında sakar bir mutfak çalışanıyla işbirliği yapar.'],
+      ['tt0198781', 'Monsters, Inc.', 2001, ['Animasyon', 'Macera', 'Komedi'], ['eglenceli', 'umutlu'], 92, 8.1, '1.0M', 'mainstream', 'Çocuk çığlıklarıyla enerji üreten canavarlar dünyasına küçük bir kız çocuğu sızınca ortalık karışır.'],
+      ['tt0266543', 'Finding Nemo', 2003, ['Animasyon', 'Macera', 'Komedi'], ['umutlu', 'eglenceli', 'duygusal'], 100, 8.2, '1.1M', 'mainstream', 'Aşırı korumacı palyaço balığı Marlin, Sydney’e götürülen oğlu Nemo’yu bulmak için okyanusu aşar.'],
+      ['tt0317705', 'The Incredibles', 2004, ['Animasyon', 'Aksiyon', 'Macera'], ['heyecanli', 'eglenceli'], 115, 8.0, '830K', 'mainstream', 'Sıradan banliyö hayatına zorlanan süper kahraman ailesi, dünyayı kurtarmak için yeniden kostümlerini giyer.'],
+      ['tt0347149', "Howl's Moving Castle", 2004, ['Animasyon', 'Macera', 'Aile'], ['duygusal', 'umutlu'], 119, 8.2, '465K', 'cult', 'Bir cadının büyüsüyle yaşlı bir kadına dönüşen Sophie, gizemli büyücü Howl’un yürüyen şatosuna sığınır.'],
+      ['tt0097814', "Kiki's Delivery Service", 1989, ['Animasyon', 'Aile', 'Fantastik'], ['umutlu', 'eglenceli'], 103, 7.8, '175K', 'popular_alt', '13 yaşındaki genç cadı Kiki, bağımsızlığını kazanmak için kedisi Jiji ile sahil kasabasında kuryelik yapmaya başlar.'],
+      ['tt0091605', 'The Name of the Rose', 1986, ['Suç', 'Dram', 'Gizem'], ['dusundurucu', 'karanlik', 'surukleyici'], 130, 7.7, '120K', 'cult', '14. yüzyılda izole bir İtalyan manastırında işlenen gizemli rahip ölümlerini Fransisken rahip William araştırır.'],
+      ['tt0110357', 'The Lion King', 1994, ['Animasyon', 'Macera', 'Dram'], ['duygusal', 'umutlu', 'heyecanli'], 88, 8.5, '1.2M', 'mainstream', 'Genç aslan prens Simba, amcası Scar’ın ihaneti sonrası sürgüne gider ve krallığını geri almak için büyür.'],
+      ['tt0103639', 'Aladdin', 1992, ['Animasyon', 'Macera', 'Komedi'], ['eglenceli', 'umutlu'], 90, 8.0, '480K', 'mainstream', 'Sokak genci Aladdin, sihirli lambadan çıkan neşeli Cin’in yardımıyla Prenses Jasmine’in kalbini kazanmaya çalışır.'],
+      ['tt0101414', 'Beauty and the Beast', 1991, ['Animasyon', 'Aile', 'Fantastik'], ['duygusal', 'umutlu'], 84, 8.0, '485K', 'mainstream', 'Babasını kurtarmak için lanetli bir şatoda kalmayı kabul eden Belle, kaba görünüşlü Canavar’ın kalbini keşfeder.'],
+      ['tt0120586', 'American History X', 1998, ['Suç', 'Dram'], ['karanlik', 'dusundurucu', 'duygusal'], 119, 8.5, '1.2M', 'cult', 'Hapisten çıkan eski neo-Nazi Derek, küçük kardeşini kendi düştüğü nefret bataklığından kurtarmaya çalışır.'],
+      ['tt0169547', 'American Beauty', 1999, ['Dram'], ['dusundurucu', 'karanlik', 'eglenceli'], 122, 8.3, '1.2M', 'mainstream', 'Orta yaş bunalımındaki Lester Burnham, banliyödeki yapay mutluluk düzenine baş kaldırır.'],
+      ['tt0119116', 'The Fifth Element', 1997, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['eglenceli', 'heyecanli'], 126, 7.6, '515K', 'cult', '23. yüzyılda taksi şoförü Korben Dallas, dünyayı kozmik kötülükten kurtaracak gizemli Leeloo’yu korur.'],
+      ['tt0114746', '12 Monkeys', 1995, ['Gizem', 'Bilim Kurgu', 'Gerilim'], ['dusundurucu', 'karanlik', 'surukleyici'], 129, 8.0, '655K', 'cult', 'İnsanlığı yok eden ölümcül virüsün kaynağını bulmak için mahkûm James Cole geçmişe gönderilir.'],
+      ['tt0118884', 'Contact', 1997, ['Dram', 'Gizem', 'Bilim Kurgu'], ['dusundurucu', 'umutlu'], 150, 7.5, '300K', 'popular_alt', 'Radyo astronom Dr. Ellie Arroway, Vega yıldız sisteminden gelen ilk dünya dışı sinyali yakalar.'],
+      ['tt0120889', 'What Dreams May Come', 1998, ['Dram', 'Fantastik', 'Romantizm'], ['duygusal', 'umutlu'], 113, 7.0, '120K', 'popular_alt', 'Trafik kazasında hayatını kaybeden Chris, eşini sonsuz karanlıktan kurtarmak için öte dünyada yolculuğa çıkar.'],
+      ['tt0325980', 'Pirates of the Caribbean: The Curse of the Black Pearl', 2003, ['Aksiyon', 'Macera', 'Fantastik'], ['eglenceli', 'heyecanli'], 143, 8.1, '1.2M', 'mainstream', 'Demirci Will Turner ve eksantrik kaptan Jack Sparrow, lanetli korsanların kaçırdığı Elizabeth’i kurtarmaya çalışır.'],
+      ['tt0372784', 'Batman Begins', 2005, ['Aksiyon', 'Suç', 'Dram'], ['karanlik', 'heyecanli', 'surukleyici'], 140, 8.2, '1.6M', 'mainstream', 'Korkularıyla yüzleşen Bruce Wayne, Gotham şehrini yozlaşmadan temizlemek için Batman kimliğini yaratır.'],
+      ['tt0440963', 'The Bourne Ultimatum', 2007, ['Aksiyon', 'Gizem', 'Gerilim'], ['heyecanli', 'surukleyici'], 115, 8.0, '660K', 'mainstream', 'Geçmişinin peşindeki Jason Bourne, kendisini suikastçıya dönüştüren gizli programın merkezine ulaşır.'],
+      ['tt0381061', 'Casino Royale', 2006, ['Aksiyon', 'Macera', 'Gerilim'], ['heyecanli', 'surukleyici'], 144, 8.0, '705K', 'mainstream', '007 unvanını yeni alan James Bond, terör finansörü Le Chiffre’i Karadağ’daki yüksek bahisli poker masasında yenmelidir.'],
+      ['tt1074638', 'Skyfall', 2012, ['Aksiyon', 'Macera', 'Gerilim'], ['heyecanli', 'karanlik', 'surukleyici'], 143, 7.8, '740K', 'mainstream', 'MI6 saldırıya uğradığında James Bond’un M’e olan sadakati geçmişten gelen acımasız bir düşmanla sınanır.'],
+      ['tt1431045', 'Deadpool', 2016, ['Aksiyon', 'Komedi'], ['eglenceli', 'heyecanli'], 108, 8.0, '1.2M', 'mainstream', 'Deneysel bir tedavi sonrası iyileşme gücü kazanan ama yüzü bozulan Wade Wilson, kara mizahıyla intikam alır.'],
+      ['tt2015381', 'Guardians of the Galaxy', 2014, ['Aksiyon', 'Macera', 'Komedi'], ['eglenceli', 'heyecanli', 'umutlu'], 121, 8.0, '1.3M', 'mainstream', 'Galaksinin dört bir yanından gelen uyumsuz kaçaklar, evreni yok edecek küreyi korumak için bir araya gelir.'],
+      ['tt3501632', 'Thor: Ragnarok', 2017, ['Aksiyon', 'Macera', 'Komedi'], ['eglenceli', 'heyecanli'], 130, 7.9, '840K', 'mainstream', 'Çekicini kaybeden Thor, kız kardeşi Hela’nın Asgard’ı yok etmesini durdurmak için gladyatör arenasında Hulk’la karşılaşır.'],
+      ['tt1825683', 'Black Panther', 2018, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'dusundurucu'], 134, 7.3, '860K', 'mainstream', 'Babası öldükten sonra Wakanda tahtına geçen T’Challa, ülkesinin gizli teknolojisini koruma sorumluluğunu üstlenir.'],
+      ['tt0365748', 'Shaun of the Dead', 2004, ['Komedi', 'Korku'], ['eglenceli', 'karanlik'], 99, 7.9, '605K', 'cult', 'Hayatını düzene sokamayan Shaun, Londra’yı saran zombi kıyametinde eski sevgilisini ve annesini bara sığındırmaya çalışır.'],
+      ['tt0425112', 'Hot Fuzz', 2007, ['Aksiyon', 'Komedi', 'Gizem'], ['eglenceli', 'heyecanli', 'surukleyici'], 121, 7.8, '500K', 'cult', 'Londra’nın en başarılı polisi, kıskanç amirleri tarafından sakin bir taşra kasabasına sürülünce gizemli cinayetlerle karşılaşır.'],
+      ['tt1213663', "The World's End", 2013, ['Aksiyon', 'Komedi', 'Bilim Kurgu'], ['eglenceli', 'dusundurucu'], 109, 6.9, '300K', 'cult', 'Beş çocukluk arkadaşı yirmi yıl sonra efsanevi bar turunu tamamlamak için buluşur ancak kasabanın uzaylılarca ele geçirildiğini görür.'],
+      ['tt0469494', 'There Will Be Blood', 2007, ['Dram'], ['karanlik', 'dusundurucu', 'surukleyici'], 158, 8.2, '655K', 'cult', '20. yüzyıl başında acımasız petrol arayıcısı Daniel Plainview’in servet hırsı ve yalnızlıkla yozlaşması.'],
+      ['tt1560747', 'The Master', 2012, ['Dram'], ['dusundurucu', 'karanlik'], 138, 7.1, '190K', 'hidden_gem', 'İkinci Dünya Savaşı sonrası savrulan bir denizci, karizmatik bir tarikat liderinin sağ koluna dönüşür.'],
+      ['tt5776858', 'Phantom Thread', 2017, ['Dram', 'Romantizm'], ['dusundurucu', 'karanlik', 'duygusal'], 130, 7.4, '155K', 'hidden_gem', '1950’ler Londra’sında titiz moda tasarımcısı Reynolds Woodcock’un düzenli hayatı genç ilham perisi Alma ile değişir.'],
+      ['tt1396484', 'It', 2017, ['Korku'], ['karanlik', 'heyecanli', 'surukleyici'], 135, 7.3, '625K', 'mainstream', 'Derry kasabasında çocuklar kaybolmaya başlayınca yedi dışlanmış çocuk palyaço Pennywise ile yüzleşir.'],
+      ['tt1457767', 'The Conjuring', 2013, ['Korku', 'Gizem', 'Gerilim'], ['karanlik', 'surukleyici'], 112, 7.5, '570K', 'mainstream', 'Paranormal araştırmacılar Ed ve Lorraine Warren, yeni taşındıkları çiftlik evinde karanlık bir varlıkla kuşatılan aileye yardım eder.'],
+      ['tt6644200', 'A Quiet Place', 2018, ['Dram', 'Korku', 'Bilim Kurgu'], ['surukleyici', 'karanlik', 'duygusal'], 90, 7.5, '605K', 'mainstream', 'Sese duyarlı ölümcül yaratıkların istila ettiği dünyada bir aile işaret diliyle hayatta kalmaya çalışır.'],
+      ['tt8772262', 'Midsommar', 2019, ['Dram', 'Korku', 'Gizem'], ['karanlik', 'dusundurucu'], 148, 7.1, '420K', 'cult', 'İlişkileri çatırdama noktasındaki bir çift, İsveç’te doksan yılda bir düzenlenen güneş dönümü festivaline katılır.'],
+      ['tt2802144', 'Kingsman: The Secret Service', 2014, ['Aksiyon', 'Macera', 'Komedi'], ['eglenceli', 'heyecanli'], 129, 7.7, '730K', 'popular_alt', 'Sokak serserisi Eggsy, gizli İngiliz istihbarat teşkilatı Kingsman’ın zorlu eğitim programına seçilir.'],
+      ['tt3890160', 'Baby Driver', 2017, ['Aksiyon', 'Suç', 'Dram'], ['heyecanli', 'eglenceli', 'surukleyici'], 113, 7.6, '625K', 'popular_alt', 'Kulak çınlamasını bastırmak için sürekli müzik dinleyen genç kaçış şoförü, sevdiği kadın için son bir soygun yapar.'],
+      ['tt2084970', 'The Imitation Game', 2014, ['Biyografi', 'Dram', 'Gerilim'], ['dusundurucu', 'surukleyici', 'duygusal'], 114, 8.0, '840K', 'mainstream', 'Matematikçi Alan Turing, İkinci Dünya Savaşı sırasında Almanların kırılmaz Enigma şifresini çözmeye çalışır.'],
+      ['tt2980516', 'The Theory of Everything', 2014, ['Biyografi', 'Dram', 'Romantizm'], ['duygusal', 'umutlu'], 123, 7.7, '480K', 'mainstream', 'Ünlü fizikçi Stephen Hawking’in bilimsel dehası, motor nöron hastalığı teşhisi ve eşi Jane ile ilişkisi.'],
+      ['tt4846340', 'Hidden Figures', 2016, ['Biyografi', 'Dram', 'Tarih'], ['umutlu', 'duygusal'], 127, 7.8, '265K', 'mainstream', 'NASA’nın uzay yarışındaki kritik hesaplamalarını yapan üç siyahi kadın matematikçinin ilham verici öyküsü.'],
+      ['tt6966692', 'Green Book', 2018, ['Biyografi', 'Komedi', 'Dram'], ['umutlu', 'eglenceli', 'duygusal'], 130, 8.2, '595K', 'mainstream', '1962’de siyahi klasik piyanist Don Shirley ve İtalyan-Amerikalı şoförü Tony Lip, Amerika’nın güneyinde turneye çıkar.'],
+      ['tt1950186', 'Ford v Ferrari', 2019, ['Aksiyon', 'Biyografi', 'Dram'], ['heyecanli', 'surukleyici', 'umutlu'], 152, 8.1, '495K', 'mainstream', 'Tasarımcı Carroll Shelby ve sürücü Ken Miles, 1966 Le Mans 24 Saat yarışında Ferrari’yi yenmek için devrimci bir araç üretir.'],
+      ['tt1979320', 'Rush', 2013, ['Aksiyon', 'Biyografi', 'Dram'], ['heyecanli', 'surukleyici', 'duygusal'], 123, 8.1, '525K', 'popular_alt', '1970’lerin Formula 1 pistlerinde disiplinli Niki Lauda ile karizmatik James Hunt arasındaki efsanevi rekabet.'],
+      ['tt1210166', 'Moneyball', 2011, ['Biyografi', 'Dram', 'Spor'], ['dusundurucu', 'umutlu', 'surukleyici'], 133, 7.6, '475K', 'popular_alt', 'Kısıtlı bütçeli Oakland A’s beyzbol takımının yöneticisi Billy Beane, bilgisayar istatistikleriyle oyunu değiştirir.'],
+      ['tt1285016', 'The Social Network', 2010, ['Biyografi', 'Dram'], ['surukleyici', 'dusundurucu', 'karanlik'], 120, 7.8, '775K', 'mainstream', 'Harvard yurdunda doğan Facebook’un küresel bir deve dönüşürken kurucuları arasında açtığı davalar ve ihanetler.'],
+      ['tt1596363', 'The Big Short', 2015, ['Biyografi', 'Komedi', 'Dram'], ['dusundurucu', 'eglenceli', 'surukleyici'], 130, 7.8, '495K', 'popular_alt', '2008 küresel finans krizini önceden gören dört aykırı yatırımcı, dev bankalara karşı bahse girer.'],
+      ['tt1895587', 'Spotlight', 2015, ['Biyografi', 'Suç', 'Dram'], ['dusundurucu', 'surukleyici'], 129, 8.1, '515K', 'popular_alt', 'Boston Globe gazetesinin araştırmacı ekibi, şehirdeki kilise istismarı örtbasını ortaya çıkarır.'],
+      ['tt0112384', 'Apollo 13', 1995, ['Macera', 'Dram', 'Tarih'], ['heyecanli', 'umutlu', 'surukleyici'], 140, 7.7, '325K', 'mainstream', 'Ay yolculuğu sırasında oksijen tankı patlayan Apollo 13 mürettebatını Dünya’ya sağ döndürme mücadelesi.'],
+      ['tt3659388', 'The Martian', 2015, ['Macera', 'Dram', 'Bilim Kurgu'], ['umutlu', 'eglenceli', 'heyecanli'], 144, 8.0, '945K', 'mainstream', 'Mars’ta öldü sanılarak terk edilen astronot Mark Watney, zekâsı ve mizahıyla gezegende hayatta kalmaya çalışır.'],
+      ['tt1454468', 'Gravity', 2013, ['Dram', 'Bilim Kurgu', 'Gerilim'], ['heyecanli', 'surukleyici'], 91, 7.7, '875K', 'mainstream', 'Uzay enkazının mekiklerini parçalamasının ardından yörüngede sürüklenen iki astronot Dünya’ya dönmeye çalışır.'],
+      ['tt1136608', 'District 9', 2009, ['Aksiyon', 'Bilim Kurgu', 'Gerilim'], ['dusundurucu', 'heyecanli', 'karanlik'], 112, 7.9, '725K', 'popular_alt', 'Johannesburg’da gettolara kapatılan uzaylı mültecilerin tahliyesini yöneten memur kendi DNA’sının değiştiğini fark eder.'],
+      ['tt1631867', 'Edge of Tomorrow', 2014, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'eglenceli', 'surukleyici'], 113, 7.9, '755K', 'popular_alt', 'Uzaylı istilasına karşı savaşta ölen subay William Cage, aynı savaş gününü tekrar tekrar yaşadığı bir zaman döngüsüne girer.'],
+      ['tt1276104', 'Looper', 2012, ['Aksiyon', 'Dram', 'Bilim Kurgu'], ['dusundurucu', 'surukleyici', 'karanlik'], 119, 7.4, '615K', 'popular_alt', 'Gelecekten gönderilen hedefleri infaz eden tetikçi Joe, bir gün kendi gelecekteki halini öldürmek zorunda kalır.'],
+      ['tt1234721', 'Source Code', 2011, ['Aksiyon', 'Dram', 'Gizem'], ['surukleyici', 'dusundurucu', 'heyecanli'], 93, 7.5, '560K', 'popular_alt', 'Yüzbaşı Colter Stevens, Chicago trenindeki bombacıyı bulmak için başka bir yolcunun son sekiz dakikasına defalarca gönderilir.'],
+      ['tt4975722', 'Moonlight', 2016, ['Dram'], ['duygusal', 'dusundurucu'], 111, 7.4, '345K', 'popular_alt', 'Miami’de büyüyen genç Chiron’un çocukluk, ergenlik ve yetişkinlik dönemlerindeki kimlik ve aidiyet arayışı.'],
+      ['tt4034228', 'Manchester by the Sea', 2016, ['Dram'], ['duygusal', 'dusundurucu'], 137, 7.8, '325K', 'popular_alt', 'Ağabeyinin ani ölümü üzerine yeğeninin vasisi olan Lee, memleketine dönünce geçmişindeki büyük trajediyle yüzleşir.'],
+      ['tt5027774', 'Three Billboards Outside Ebbing, Missouri', 2017, ['Komedi', 'Suç', 'Dram'], ['dusundurucu', 'karanlik', 'duygusal'], 115, 8.1, '570K', 'popular_alt', 'Kızının cinayeti aylar geçmesine rağmen çözülmeyen anne, kasaba girişindeki üç dev panoya şerifi sorgulayan ilanlar asar.'],
+      ['tt2562232', 'Birdman', 2014, ['Komedi', 'Dram'], ['dusundurucu', 'eglenceli'], 119, 7.7, '675K', 'popular_alt', 'Eski süper kahraman filmleriyle tanınan unutulmuş aktör Riggan Thomson, Broadway oyunuyla itibarını geri kazanmaya çalışır.'],
+      ['tt0375679', 'Crash', 2004, ['Suç', 'Dram', 'Gerilim'], ['dusundurucu', 'duygusal'], 112, 7.7, '455K', 'mainstream', 'Los Angeles’ta otuz altı saat boyunca farklı kökenlerden insanların önyargıları ve kesişen kaderleri.'],
+      ['tt0245574', 'Y tu mamá también', 2001, ['Dram'], ['duygusal', 'eglenceli', 'dusundurucu'], 106, 7.7, '135K', 'cult', 'İki Meksikalı genç ve yaşça büyük bir kadın, gizli bir plaja doğru çıkılan yol gezisinde dostluk ve hayatı keşfeder.'],
+      ['tt0319061', 'Big Fish', 2003, ['Macera', 'Dram', 'Fantastik'], ['duygusal', 'umutlu'], 125, 8.0, '465K', 'popular_alt', 'Hayatını masalsı abartılarla anlatan babasının ölüm döşeğinde gerçek hikâyesini çözmeye çalışan bir oğul.'],
+      ['tt0100502', 'Robin Hood: Men in Tights', 1993, ['Macera', 'Komedi', 'Müzikal'], ['eglenceli'], 104, 6.7, '135K', 'cult', 'Mel Brooks imzalı, Robin Hood efsanesini baştan sona tiye alan neşeli parodi.'],
+      ['tt0107048', 'Groundhog Day', 1993, ['Komedi', 'Dram', 'Fantastik'], ['eglenceli', 'umutlu', 'dusundurucu'], 101, 8.0, '705K', 'mainstream', 'Huysuz hava durumu sunucusu Phil Connors, kasabadaki Kunduz Günü’nü her sabah yeniden yaşamaya başlar.'],
+      ['tt0107688', 'The Nightmare Before Christmas', 1993, ['Animasyon', 'Aile', 'Fantastik'], ['eglenceli', 'umutlu'], 76, 7.9, '390K', 'cult', 'Cadılar Bayramı Kasabası’nın Balkabağı Kralı Jack Skellington, Noel Kasabası’nı keşfedince bayramı devralmaya kalkar.'],
+      ['tt0100157', 'Misery', 1990, ['Dram', 'Gerilim'], ['karanlik', 'surukleyici'], 107, 7.8, '245K', 'cult', 'Kar fırtınasında kaza geçiren ünlü yazar Paul Sheldon, kendisini “bir numaralı hayranı” olarak tanıtan Annie’nin evinde mahsur kalır.'],
+      ['tt0097165', 'Dead Poets Society', 1989, ['Komedi', 'Dram'], ['duygusal', 'umutlu', 'dusundurucu'], 128, 8.1, '565K', 'mainstream', 'Katı kurallı yatılı erkek okuluna gelen edebiyat öğretmeni John Keating, öğrencilerine “anı yaşa” felsefesini aşılar.'],
+      ['tt0095016', 'Die Hard', 1988, ['Aksiyon', 'Gerilim'], ['heyecanli', 'surukleyici'], 132, 8.2, '970K', 'mainstream', 'New York polisi John McClane, Noel arifesinde Los Angeles’taki bir gökdeleni rehin alan teröristlere tek başına meydan okur.'],
+      ['tt0093779', 'The Princess Bride', 1987, ['Macera', 'Komedi', 'Aile'], ['eglenceli', 'umutlu'], 98, 8.0, '460K', 'cult', 'Kılıç ustaları, devler ve kötü prensle dolu masalsı dünyada gerçek aşkına kavuşmaya çalışan Westley’nin hikâyesi.'],
+      ['tt0088847', 'The Breakfast Club', 1985, ['Komedi', 'Dram'], ['duygusal', 'umutlu', 'eglenceli'], 97, 7.8, '450K', 'cult', 'Cumartesi günü okulda cezaya kalan beş farklı lise öğrencisi, ön yargılarını kırıp birbirlerini tanır.'],
+      ['tt0087332', 'Ghostbusters', 1984, ['Aksiyon', 'Komedi', 'Fantastik'], ['eglenceli', 'heyecanli'], 105, 7.8, '460K', 'mainstream', 'İşsiz kalan üç parapsikolog, New York’ta hayalet yakalama şirketi kurar.'],
+      ['tt0083866', 'E.T. the Extra-Terrestrial', 1982, ['Macera', 'Aile', 'Bilim Kurgu'], ['duygusal', 'umutlu'], 115, 7.9, '450K', 'mainstream', 'Dünya’da mahsur kalan sevimli uzaylı ile küçük Elliott arasında kurulan unutulmaz dostluk.'],
+      ['tt1663202', 'The Revenant', 2015, ['Aksiyon', 'Macera', 'Dram'], ['karanlik', 'surukleyici', 'heyecanli'], 156, 8.0, '895K', 'mainstream', 'Ayı saldırısı sonrası ölüme terk edilen kürk avcısı Hugh Glass, dondurucu vahşi doğada hayatta kalıp intikam arar.'],
+      ['tt3170832', 'Room', 2015, ['Dram', 'Gerilim'], ['duygusal', 'umutlu', 'surukleyici'], 118, 8.1, '460K', 'popular_alt', 'Yıllardır küçük bir odada tutsak yaşayan genç anne ve beş yaşındaki oğlu özgürlüğe kavuşunca dış dünyaya alışmaya çalışır.'],
+      ['tt4550098', 'Nocturnal Animals', 2016, ['Dram', 'Gerilim'], ['karanlik', 'dusundurucu', 'surukleyici'], 116, 7.5, '315K', 'popular_alt', 'Sanat galerisi sahibi Susan, eski kocasının kendisine ithaf ettiği şiddet dolu roman taslağını okurken geçmişiyle yüzleşir.'],
+      ['tt6105098', 'The Lion King', 2019, ['Animasyon', 'Macera', 'Dram'], ['duygusal', 'heyecanli'], 118, 6.8, '280K', 'mainstream', 'Simba’nın Afrika savanındaki krallık yolculuğunun fotogerçekçi uyarlaması.'],
+      ['tt10366206', 'John Wick: Chapter 4', 2023, ['Aksiyon', 'Suç', 'Gerilim'], ['heyecanli', 'surukleyici'], 169, 7.7, '360K', 'mainstream', 'Özgürlüğünü kazanmanın tek yolunu bulan John Wick, dünyanın dört bir yanındaki en ölümcül suikastçılarla yüzleşir.'],
+      ['tt2911666', 'John Wick', 2014, ['Aksiyon', 'Suç', 'Gerilim'], ['heyecanli', 'karanlik', 'surukleyici'], 101, 7.4, '760K', 'mainstream', 'Emekli efsane tetikçi John Wick, ölen eşinden kalan son hatıraya dokunan Rus mafyasının peşine düşer.'],
+      ['tt2798920', 'Annihilation', 2018, ['Macera', 'Dram', 'Korku'], ['dusundurucu', 'karanlik'], 115, 6.8, '375K', 'cult', 'Biyolog Lena, doğa yasalarının mutasyona uğradığı gizemli “Parıltı” bölgesine giren keşif ekibine katılır.'],
+      ['tt1211837', 'Doctor Strange', 2016, ['Aksiyon', 'Macera', 'Fantastik'], ['heyecanli', 'eglenceli'], 115, 7.5, '830K', 'mainstream', 'Trafik kazasında ellerini kullanamaz hale gelen cerrah Stephen Strange, mistik sanatların ustası olur.'],
+      ['tt2250912', 'Spider-Man: Homecoming', 2017, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['eglenceli', 'heyecanli'], 133, 7.4, '745K', 'mainstream', 'Genç Peter Parker, lise hayatı ile Tony Stark’ın gözetimindeki süper kahramanlık sorumluluğunu dengelemeye çalışır.'],
+      ['tt10872600', 'Spider-Man: No Way Home', 2021, ['Aksiyon', 'Macera', 'Fantastik'], ['heyecanli', 'duygusal', 'eglenceli'], 148, 8.2, '915K', 'mainstream', 'Kimliği açığa çıkan Peter Parker’ın yardım istediği büyü ters gidince diğer evrenlerden düşmanlar gelir.'],
+      ['tt3464902', 'The Lobster', 2015, ['Dram', 'Romantizm', 'Bilim Kurgu'], ['dusundurucu', 'karanlik', 'eglenceli'], 119, 7.1, '315K', 'cult', 'Bekâr kalmanın yasak olduğu distopik toplumda 45 gün içinde eş bulamayanlar seçtikleri bir hayvana dönüştürülür.'],
+      ['tt5715874', 'The Killing of a Sacred Deer', 2017, ['Dram', 'Korku', 'Gizem'], ['karanlik', 'dusundurucu'], 121, 7.0, '210K', 'cult', 'Başarılı bir kalp cerrahının kanatları altına aldığı gizemli genç, cerrahın ailesini imkânsız bir fedakârlığa zorlar.'],
+      ['tt14230458', 'Poor Things', 2023, ['Komedi', 'Dram', 'Romantizm'], ['dusundurucu', 'eglenceli'], 141, 7.8, '305K', 'popular_alt', 'Eksantrik bir bilim insanı tarafından hayata döndürülen Bella Baxter, dünyayı ve özgürlüğünü keşfetmek için kıtalar arası yolculuğa çıkar.'],
+      ['tt14849194', 'The Holdovers', 2023, ['Komedi', 'Dram'], ['duygusal', 'umutlu', 'eglenceli'], 133, 7.9, '175K', 'popular_alt', '1970 Noel tatilinde yatılı okulda kalan huysuz tarih öğretmeni, asi bir öğrenci ve okul aşçısı beklenmedik bir aileye dönüşür.'],
+      ['tt15239679', 'Anatomy of Truth: The Lighthouse', 2019, ['Dram', 'Fantastik', 'Korku'], ['karanlik', 'dusundurucu'], 109, 7.4, '265K', 'cult', '1890’larda ıssız bir adadaki deniz fenerinde görev yapan iki bekçi, fırtına ve izolasyonla akıl sınırlarını zorlar.'],
+      ['tt13651794', 'The Boy and the Heron', 2023, ['Animasyon', 'Macera', 'Dram'], ['dusundurucu', 'duygusal'], 124, 7.5, '95K', 'popular_alt', 'Annesini kaybeden genç Mahito, konuşan gri bir balıkçılın rehberliğinde yaşayanlarla ölülerin kesiştiği kuleye girer.'],
+      ['tt23289160', 'Godzilla Minus One', 2023, ['Aksiyon', 'Macera', 'Dram'], ['heyecanli', 'duygusal', 'surukleyici'], 124, 7.7, '165K', 'popular_alt', 'Savaş sonrası yıkılmış Japonya, dev canavar Godzilla’nın ortaya çıkışıyla yeniden varoluş mücadelesi verir.'],
+      ['tt11286314', "Don't Look Up", 2021, ['Komedi', 'Dram', 'Bilim Kurgu'], ['eglenceli', 'dusundurucu'], 138, 7.2, '630K', 'mainstream', 'Dünya’ya çarpacak dev bir kuyruklu yıldızı keşfeden iki astronom, kayıtsız medya ve siyasetçileri uyarmaya çalışır.'],
+      ['tt11655566', 'Lilo & Stitch', 2002, ['Animasyon', 'Macera', 'Komedi'], ['umutlu', 'eglenceli', 'duygusal'], 85, 7.3, '225K', 'mainstream', 'Hawaii’de yaşayan yalnız küçük Lilo, kaçak uzaylı deney Stitch’i köpek sanıp sahiplenir.'],
+      ['tt0319262', 'The Day After Tomorrow', 2004, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli'], 124, 6.5, '485K', 'mainstream', 'Küresel iklim değişiminin ani buzul çağına yol açmasıyla bir iklim bilimci New York’taki oğlunu kurtarmaya çalışır.'],
+      ['tt0120915', 'Star Wars: Episode I - The Phantom Menace', 1999, ['Aksiyon', 'Macera', 'Fantastik'], ['heyecanli'], 136, 6.5, '885K', 'mainstream', 'İki Jedi şövalyesi, Ticaret Federasyonu ablukasından kaçarken Güç’te olağanüstü potansiyele sahip genç Anakin’i bulur.'],
+      ['tt0121766', 'Star Wars: Episode III - Revenge of the Sith', 2005, ['Aksiyon', 'Macera', 'Fantastik'], ['karanlik', 'heyecanli', 'duygusal'], 140, 7.6, '870K', 'mainstream', 'Klon Savaşları sona ererken Anakin Skywalker, sevdiklerini kurtarma vaadiyle karanlık tarafa çekilir.'],
+      ['tt2488496', 'Star Wars: Episode VII - The Force Awakens', 2015, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'eglenceli'], 138, 7.8, '995K', 'mainstream', 'İlk Düzen yükselirken hurdacı Rey ve eski fırtına askeri Finn, kayıp Luke Skywalker’ın haritasını korur.'],
+      ['tt3748528', 'Rogue One: A Star Wars Story', 2016, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'duygusal', 'surukleyici'], 133, 7.8, '715K', 'mainstream', 'Asi İttifakı savaşçıları, İmparatorluğun süper silahı Ölüm Yıldızı’nın planlarını çalmak için umutsuz bir göreve çıkar.'],
+      ['tt0454876', 'Life of Pi', 2012, ['Macera', 'Dram', 'Fantastik'], ['duygusal', 'umutlu', 'dusundurucu'], 127, 7.9, '685K', 'mainstream', 'Gemi kazasından sağ kurtulan genç Pi Patel, Pasifik Okyanusu’nun ortasında bir Bengal kaplanıyla aynı filikada kalır.'],
+      ['tt1028532', 'Hachi: A Dog\'s Tale', 2009, ['Biyografi', 'Dram', 'Aile'], ['duygusal', 'umutlu'], 93, 8.1, '325K', 'mainstream', 'Sahibini her gün tren istasyonunda bekleyen sadık Akita köpeği Hachiko’nun gerçek sevgi hikâyesi.'],
+      ['tt0454921', 'The Pursuit of Happyness', 2006, ['Biyografi', 'Dram'], ['duygusal', 'umutlu'], 117, 8.0, '580K', 'mainstream', 'Evsiz kalan satış elemanı Chris Gardner, küçük oğluyla birlikte sokaklarda yaşarken ücretsiz borsa stajını kazanmaya çalışır.'],
+      ['tt0878804', 'The Blind Side', 2009, ['Biyografi', 'Dram', 'Spor'], ['umutlu', 'duygusal'], 129, 7.6, '370K', 'mainstream', 'Evsiz genç Michael Oher, kendisine kucak açan bir ailenin desteğiyle Amerikan futbolu yıldızına dönüşür.'],
+      ['tt0254686', 'The Piano Teacher', 2001, ['Dram', 'Romantizm'], ['karanlik', 'dusundurucu'], 131, 7.5, '72K', 'hidden_gem', 'Viyana konservatuvarında baskıcı annesiyle yaşayan piyano profesörü Erika’nın genç öğrencisiyle saplantılı ilişkisi.'],
+      ['tt0166896', 'The Straight Story', 1999, ['Biyografi', 'Dram'], ['duygusal', 'umutlu'], 112, 8.0, '105K', 'hidden_gem', '73 yaşındaki Alvin Straight, hasta ağabeyiyle barışmak için çim biçme traktörüyle eyaletler arası yolculuğa çıkar.'],
+      ['tt0110074', 'The Hudsucker Proxy', 1994, ['Komedi', 'Dram', 'Fantastik'], ['eglenceli', 'umutlu'], 111, 7.2, '92K', 'cult', 'Hisse değerini düşürmek için büyük bir şirketin başına getirilen saf genç, hulahop icadıyla herkesi şaşırtır.'],
+      ['tt0101507', 'Boyz n the Hood', 1991, ['Suç', 'Dram'], ['dusundurucu', 'duygusal'], 112, 7.8, '165K', 'cult', 'Güney Merkez Los Angeles’ta büyüyen üç gencin şiddet, dostluk ve gelecek hayalleri arasındaki yaşam mücadelesi.'],
+      ['tt0097216', 'Do the Right Thing', 1989, ['Komedi', 'Dram'], ['dusundurucu', 'eglenceli'], 120, 8.0, '125K', 'cult', 'Yılın en sıcak gününde Brooklyn’deki bir mahallede biriken ırksal ve toplumsal gerilim patlama noktasına ulaşır.'],
+      ['tt0116209', 'The English Patient', 1996, ['Dram', 'Romantizm', 'Savaş'], ['duygusal', 'dusundurucu'], 162, 7.4, '205K', 'mainstream', 'İkinci Dünya Savaşı sonunda ağır yaralı bir adam, hemşiresine Kuzey Afrika çöllerindeki yasak aşkını anlatır.'],
+      ['tt0120630', 'Chicken Run', 2000, ['Animasyon', 'Macera', 'Komedi'], ['eglenceli', 'umutlu'], 84, 7.1, '220K', 'popular_alt', 'Turtaya dönüştürülme tehlikesiyle karşı karşıya kalan tavuklar, çiftlikten uçarak kaçma planı yapar.'],
+      ['tt0432283', 'Fantastic Mr. Fox', 2009, ['Animasyon', 'Macera', 'Komedi'], ['eglenceli', 'umutlu'], 87, 7.9, '285K', 'cult', 'Ailesi için hırsızlığı bırakan Bay Tilki, içgüdülerine yenilip üç acımasız çiftçinin depolarına baskın düzenler.'],
+      ['tt5104604', 'Isle of Dogs', 2018, ['Animasyon', 'Macera', 'Komedi'], ['eglenceli', 'dusundurucu', 'umutlu'], 101, 7.8, '195K', 'popular_alt', 'Geleceğin Japonya’sında Çöp Adası’na sürgün edilen köpekler, koruma köpeğini arayan cesur bir çocuğa yardım eder.'],
+      ['tt0075148', 'Rocky', 1976, ['Dram', 'Spor'], ['umutlu', 'duygusal', 'heyecanli'], 120, 8.1, '645K', 'mainstream', 'Küçük kulüplerde dövüşen Philadelphia’lı boksör Rocky Balboa, dünya ağır sıklet şampiyonuyla maça çıkma şansı yakalar.'],
+      ['tt3076658', 'Creed', 2015, ['Aksiyon', 'Dram', 'Spor'], ['heyecanli', 'duygusal', 'umutlu'], 133, 7.6, '315K', 'mainstream', 'Apollo Creed’in oğlu Adonis, babasının eski rakibi ve dostu Rocky Balboa’dan kendisini eğitmesini ister.'],
+      ['tt0101428', 'Barton Fink', 1991, ['Komedi', 'Dram', 'Gizem'], ['dusundurucu', 'karanlik'], 116, 7.6, '135K', 'cult', '1941’de Hollywood’a senaryo yazmaya gelen idealist oyun yazarı, tekinsiz bir otelde yaratıcı tıkanıklık yaşar.'],
+      ['tt0246579', 'Mulholland Drive', 2001, ['Dram', 'Gizem', 'Gerilim'], ['dusundurucu', 'karanlik'], 147, 7.9, '400K', 'cult', 'Trafik kazası sonrası hafızasını kaybeden gizemli kadın ile Hollywood’a yeni gelen genç oyuncunun rüya gibi soruşturması.'],
+      ['tt0116922', 'Lost Highway', 1997, ['Gizem', 'Gerilim'], ['karanlik', 'dusundurucu'], 134, 7.6, '175K', 'cult', 'Evine gizemli video kasetler bırakılan caz saksafoncusu Fred Madison, kimliklerin yer değiştirdiği karanlık bir kâbusa sürüklenir.'],
+      ['tt0090756', 'Blue Velvet', 1986, ['Suç', 'Dram', 'Gizem'], ['karanlik', 'dusundurucu'], 120, 7.7, '225K', 'cult', 'Sakin kasabasına dönen üniversiteli Jeffrey, tarlada kesik bir kulak bulunca kasabanın karanlık yeraltı dünyasına iner.'],
+      ['tt0110932', 'Three Colors: Red', 1994, ['Dram', 'Gizem', 'Romantizm'], ['dusundurucu', 'duygusal'], 99, 8.1, '120K', 'hidden_gem', 'Cenevre’de genç bir model ile komşularının telefonlarını dinleyen emekli yargıç arasında beklenmedik bir bağ oluşur.'],
+      ['tt0108394', 'Three Colors: Blue', 1993, ['Dram', 'Müzik', 'Gizem'], ['duygusal', 'dusundurucu'], 94, 7.8, '120K', 'hidden_gem', 'Kocasını ve kızını trafik kazasında kaybeden Julie, tüm bağlarından koparak özgürleşmeye çalışır.'],
+      ['tt0111507', 'Three Colors: White', 1994, ['Komedi', 'Dram', 'Romantizm'], ['eglenceli', 'dusundurucu'], 92, 7.6, '95K', 'hidden_gem', 'Fransız eşi tarafından terk edilip beş parasız kalan Polonyalı kuaför Karol, Varşova’da kendi planını kurar.'],
+      ['tt0276919', 'Dogville', 2003, ['Suç', 'Dram'], ['dusundurucu', 'karanlik'], 178, 8.0, '165K', 'cult', 'Gangsterlerden kaçan Grace, küçük bir dağ kasabasına sığınır ancak kasabalıların yardımı giderek sömürüye dönüşür.'],
+      ['tt1527186', 'Melancholia', 2011, ['Dram', 'Bilim Kurgu'], ['karanlik', 'dusundurucu'], 135, 7.1, '205K', 'cult', 'Dünya’ya yaklaşan dev bir gezegenin gölgesinde iki kız kardeş yaklaşan sona tamamen farklı tepkiler verir.'],
+      ['tt2024544', '12 Years a Slave', 2013, ['Biyografi', 'Dram', 'Tarih'], ['duygusal', 'karanlik', 'dusundurucu'], 134, 8.1, '765K', 'mainstream', 'Özgür bir siyahi müzisyen olan Solomon Northup, kaçırılarak Louisiana’da köle olarak satılır ve 12 yıl özgürlük mücadelesi verir.'],
+      ['tt1343092', 'The Great Gatsby', 2013, ['Dram', 'Romantizm'], ['duygusal', 'eglenceli'], 143, 7.2, '605K', 'mainstream', '1920’lerin gösterişli New York’unda gizemli milyoner Jay Gatsby, eski aşkı Daisy’ye ulaşmak için görkemli partiler düzenler.'],
+      ['tt0462538', 'The Simpsons Movie', 2007, ['Animasyon', 'Macera', 'Komedi'], ['eglenceli'], 87, 7.3, '360K', 'mainstream', 'Homer’ın gölü kirletmesi yüzünden Springfield dev bir cam kubbe altına kapatılınca aile şehri kurtarmaya çalışır.'],
+      ['tt0119094', 'Face/Off', 1997, ['Aksiyon', 'Suç', 'Bilim Kurgu'], ['heyecanli', 'surukleyici'], 138, 7.3, '415K', 'cult', 'FBI ajanı Sean Archer ve acımasız terörist Castor Troy, gizli bir operasyon için yüzlerini birbirleriyle değiştirir.'],
+      ['tt0117500', 'The Rock', 1996, ['Aksiyon', 'Macera', 'Gerilim'], ['heyecanli', 'surukleyici'], 136, 7.4, '370K', 'mainstream', 'Alcatraz Adası’nı ele geçiren asi generalleri durdurmak için kimya uzmanı ile adadan kaçabilmiş tek mahkûm görevlendirilir.'],
+      ['tt0118880', 'Con Air', 1997, ['Aksiyon', 'Suç', 'Gerilim'], ['heyecanli', 'eglenceli'], 115, 6.9, '330K', 'mainstream', 'Şartlı tahliye edilen eski asker Cameron Poe, en tehlikeli mahkûmların ele geçirdiği nakil uçağında ailesine dönmeye çalışır.'],
+      ['tt0120780', 'Out of Sight', 1998, ['Komedi', 'Suç', 'Romantizm'], ['eglenceli', 'surukleyici'], 123, 7.0, '105K', 'popular_alt', 'Hapisten kaçan karizmatik banka soyguncusu Jack Foley ile onu yakalamakla görevli federal ajan arasında çekim doğar.'],
+      ['tt0240772', "Ocean's Eleven", 2001, ['Suç', 'Gerilim'], ['eglenceli', 'surukleyici', 'heyecanli'], 116, 7.7, '640K', 'mainstream', 'Danny Ocean ve on bir uzmandan oluşan ekibi, Las Vegas’ın en büyük üç kumarhanesini aynı gece soymayı planlar.'],
+      ['tt0349903', "Ocean's Twelve", 2004, ['Suç', 'Gerilim'], ['eglenceli'], 125, 6.5, '425K', 'mainstream', 'Çaldıkları parayı geri ödemek zorunda kalan Danny Ocean ekibi, Avrupa’da yeni soygunlara girişir.'],
+      ['tt0496806', "Ocean's Thirteen", 2007, ['Suç', 'Gerilim'], ['eglenceli', 'surukleyici'], 122, 6.9, '375K', 'mainstream', 'Dostları Reuben’e ihanet eden acımasız otel patronundan intikam almak için ekip yeniden Las Vegas’ta toplanır.'],
+      ['tt2024469', 'Non-Stop', 2014, ['Aksiyon', 'Gizem', 'Gerilim'], ['surukleyici', 'heyecanli'], 106, 6.9, '285K', 'mainstream', 'Atlantik üzerindeki uçakta hava polisi, hesabına 150 milyon dolar yatırılmazsa her 20 dakikada bir yolcunun öldürüleceği mesajını alır.'],
+      ['tt0450259', 'Blood Diamond', 2006, ['Macera', 'Dram', 'Gerilim'], ['heyecanli', 'duygusal', 'surukleyici'], 143, 8.0, '595K', 'mainstream', '1999 Sierra Leone iç savaşında bir kaçakçı ve oğlu kaçırılan bir balıkçı, nadir pembe elmasın peşine düşer.'],
+      ['tt0398165', 'The Longest Yard', 2005, ['Komedi', 'Suç', 'Spor'], ['eglenceli'], 113, 6.4, '270K', 'mainstream', 'Hapse düşen eski Amerikan futbolu yıldızı, mahkûmlardan kurduğu takımla gardiyanlara karşı maça hazırlanır.'],
+      ['tt1403865', 'True Grit', 2010, ['Dram', 'Western'], ['surukleyici', 'dusundurucu'], 110, 7.6, '365K', 'popular_alt', '14 yaşındaki inatçı Mattie Ross, babasının katilini yakalamak için tek gözlü şerif Rooster Cogburn’ü kiralar.'],
+      ['tt2582782', 'Hell or High Water', 2016, ['Suç', 'Dram', 'Western'], ['surukleyici', 'dusundurucu', 'karanlik'], 102, 7.6, '260K', 'popular_alt', 'Aile çiftliklerini hacizden kurtarmak için küçük bankaları soyan iki kardeşin peşine emekliliğine gün sayan Texas Ranger düşer.'],
+      ['tt5362988', 'Wind River', 2017, ['Suç', 'Dram', 'Gizem'], ['karanlik', 'surukleyici', 'dusundurucu'], 107, 7.7, '290K', 'popular_alt', 'Wyoming’deki karlı Kızılderili rezervasyonunda donarak ölen genç kadının gizemini iz sürücü Cory ve genç FBI ajanı araştırır.'],
+      ['tt3397884', 'Sicario', 2015, ['Aksiyon', 'Suç', 'Dram'], ['karanlik', 'surukleyici', 'heyecanli'], 121, 7.7, '495K', 'popular_alt', 'İdealist FBI ajanı Kate Macer, ABD-Meksika sınırındaki uyuşturucu kartellerine karşı yürütülen karanlık operasyona dahil edilir.'],
+      ['tt0113568', 'Ghost in the Shell', 1995, ['Animasyon', 'Aksiyon', 'Suç'], ['dusundurucu', 'karanlik'], 83, 7.9, '165K', 'cult', '2029 yılında sibernetik ajan Binbaşı Motoko Kusanagi, insanların zihinlerini hackleyen gizemli Kukla Ustası’nın izini sürer.'],
+      ['tt0094625', 'Akira', 1988, ['Animasyon', 'Aksiyon', 'Bilim Kurgu'], ['karanlik', 'heyecanli', 'dusundurucu'], 124, 8.0, '215K', 'cult', '2019 Neo-Tokyo’sunda motosiklet çetesi üyesi Tetsuo, gizli askeri deney sonrası kontrol edilemeyen telekinetik güçler kazanır.'],
+      ['tt5311514', 'Your Name.', 2016, ['Animasyon', 'Dram', 'Fantastik'], ['duygusal', 'umutlu'], 106, 8.4, '345K', 'popular_alt', 'Kırsalda yaşayan bir lise kızı ile Tokyo’daki bir genç, gizemli biçimde bedenlerinin yer değiştirdiğini fark eder.'],
+      ['tt9426210', 'Weathering with You', 2019, ['Animasyon', 'Dram', 'Fantastik'], ['duygusal', 'umutlu'], 112, 7.5, '62K', 'popular_alt', 'Yağmurun hiç durmadığı Tokyo’ya kaçan lise öğrencisi, güneş ışığını çağırabilen gizemli bir kızla tanışır.'],
+      ['tt16428256', 'Suzume', 2022, ['Animasyon', 'Macera', 'Dram'], ['duygusal', 'umutlu', 'heyecanli'], 122, 7.6, '58K', 'popular_alt', '17 yaşındaki Suzume, Japonya genelinde felaketlere yol açan gizemli kapıları kapatmak için yolculuğa çıkar.'],
+      ['tt3230854', 'The Expanse: Leviathan Dawn', 2015, ['Bilim Kurgu', 'Gizem', 'Gerilim'], ['dusundurucu', 'surukleyici'], 118, 7.5, '95K', 'hidden_gem', 'Güneş sisteminin kolonileştirildiği gelecekte Dünya, Mars ve Asteroit Kuşağı arasındaki hassas barış kırılma noktasına gelir.'],
+      ['tt0110632', 'Natural Born Killers', 1994, ['Suç', 'Dram'], ['karanlik', 'dusundurucu'], 119, 7.2, '260K', 'cult', 'Travmatik geçmişe sahip iki genç sevgili, medyanın sansasyon açlığıyla ulusal ikonlara dönüşen kanlı bir yolculuğa çıkar.'],
+      ['tt0113677', 'Living Las Vegas', 1995, ['Dram', 'Romantizm'], ['duygusal', 'karanlik'], 111, 7.5, '135K', 'cult', 'Her şeyini kaybeden senarist Ben, son günlerini geçirmek üzere gittiği Las Vegas’ta Sera ile koşulsuz bir bağ kurar.'],
+      ['tt0105695', 'Unforgiven', 1992, ['Dram', 'Western'], ['karanlik', 'dusundurucu'], 130, 8.2, '450K', 'cult', 'Emekli kanun kaçağı William Munny, çocuklarının geleceği için isteksizce son bir ödül avı işini kabul eder.'],
+      ['tt0060196', 'The Good, the Bad and the Ugly', 1966, ['Macera', 'Western'], ['heyecanli', 'surukleyici'], 178, 8.8, '835K', 'cult', 'Amerikan İç Savaşı sırasında üç silahşor, bir mezarlığa gömülü 200.000 dolarlık altının peşinde birbirini kollar.'],
+      ['tt0059578', 'For a Few Dollars More', 1965, ['Dram', 'Western'], ['heyecanli', 'surukleyici'], 132, 8.2, '285K', 'cult', 'İki rakip ödül avcısı, hapisten kaçan acımasız haydut El Indio’yu yakalamak için geçici bir ortaklık kurar.'],
+      ['tt0058461', 'A Fistful of Dollars', 1964, ['Aksiyon', 'Dram', 'Western'], ['heyecanli', 'surukleyici'], 99, 7.9, '245K', 'cult', 'İsimsiz bir silahşor, iki rakip kaçakçı ailenin savaştığı sınır kasabasına gelerek ikisine de ayrı ayrı hizmet sunar.'],
+      ['tt2053463', 'Side Effects', 2013, ['Suç', 'Dram', 'Gizem'], ['surukleyici', 'karanlik'], 106, 7.1, '205K', 'popular_alt', 'Yeni reçete edilen bir antidepresanın beklenmedik sonuçları, genç bir kadının ve psikiyatristinin hayatını altüst eder.'],
+      ['tt1219289', 'Limitless', 2011, ['Bilim Kurgu', 'Gerilim'], ['surukleyici', 'heyecanli', 'eglenceli'], 105, 7.4, '620K', 'mainstream', 'Tıkanıklık yaşayan yazar Eddie Morra, beyninin tüm kapasitesini kullanmasını sağlayan gizemli bir hap keşfeder.'],
+      ['tt1670345', 'Now You See Me', 2013, ['Suç', 'Gizem', 'Gerilim'], ['eglenceli', 'heyecanli', 'surukleyici'], 115, 7.2, '725K', 'mainstream', 'Dört yetenekli illüzyonist, sahne gösterileri sırasında kıtalar arası banka soygunları gerçekleştirip parayı seyircilere dağıtır.'],
+      ['tt0371746', 'Iron Man', 2008, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'eglenceli'], 126, 7.9, '1.1M', 'mainstream', 'Esir tutulduğu mağarada zırhlı bir kostüm inşa eden dahi silah sanayicisi Tony Stark, dünyayı korumaya karar verir.'],
+      ['tt0848228', 'The Avengers', 2012, ['Aksiyon', 'Bilim Kurgu'], ['heyecanli', 'eglenceli'], 143, 8.0, '1.5M', 'mainstream', 'Loki’nin Dünya’yı istila tehdidine karşı Nick Fury, en güçlü kahramanları tek bir takımda toplar.'],
+      ['tt4154756', 'Avengers: Infinity War', 2018, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'karanlik', 'duygusal'], 149, 8.4, '1.2M', 'mainstream', 'Yenilmezler ve müttefikleri, altı Sonsuzluk Taşı’nı toplayıp evrenin yarısını yok etmeyi amaçlayan Thanos’u durdurmaya çalışır.'],
+      ['tt1843866', 'Captain America: The Winter Soldier', 2014, ['Aksiyon', 'Macera', 'Bilim Kurgu'], ['heyecanli', 'surukleyici'], 136, 7.7, '925K', 'mainstream', 'Modern dünyaya alışmaya çalışan Steve Rogers, S.H.I.E.L.D. içindeki büyük bir komployu ve gizemli Kış Askeri’ni ortaya çıkarır.'],
+      ['tt3498820', 'Captain America: Civil War', 2016, ['Aksiyon', 'Bilim Kurgu'], ['heyecanli', 'duygusal'], 147, 7.8, '875K', 'mainstream', 'Siyasi denetim yasası yüzünden Yenilmezler, Kaptan Amerika ve Iron Man liderliğinde iki karşıt kampa bölünür.'],
+      ['tt1517268', 'Barbie', 2023, ['Macera', 'Komedi', 'Fantastik'], ['eglenceli', 'dusundurucu'], 114, 6.8, '580K', 'mainstream', 'Kusursuz Barbieland’de varoluşsal kriz yaşayan Barbie, gerçek dünyaya giderek insan olmanın anlamını keşfeder.'],
+      ['tt1160419b', 'The Zone of Interest', 2023, ['Dram', 'Tarih', 'Savaş'], ['dusundurucu', 'karanlik'], 105, 7.4, '150K', 'hidden_gem', 'Auschwitz kamp komutanı Rudolf Höss ve ailesi, kamp duvarının hemen bitişiğindeki bahçeli evde sıradan bir hayat kurmaya çalışır.'],
+      ['tt2906216', 'Dungeons & Dragons: Honor Among Thieves', 2023, ['Aksiyon', 'Macera', 'Komedi'], ['eglenceli', 'heyecanli'], 134, 7.2, '255K', 'mainstream', 'Sevimli bir ozan ve uyumsuz maceracılar ekibi, kayıp bir kalıntıyı geri almak için destansı bir soyguna girişir.'],
+      ['tt15789038', 'Elemental', 2023, ['Animasyon', 'Macera', 'Komedi'], ['umutlu', 'duygusal', 'eglenceli'], 101, 7.0, '155K', 'mainstream', 'Ateş, su, toprak ve hava sakinlerinin yaşadığı şehirde ateşli Ember ile su gibi akışkan Wade ortak noktalarını keşfeder.'],
+      ['tt29623481', 'Flow', 2024, ['Animasyon', 'Macera', 'Aile'], ['umutlu', 'duygusal', 'dusundurucu'], 85, 7.9, '65K', 'hidden_gem', 'Büyük bir sel felaketinin ardından yalnız bir siyah kedi, farklı türlerden hayvanlarla aynı teknede hayatta kalmayı öğrenir.'],
+      ['tt14948432', 'Challengers', 2024, ['Dram', 'Romantizm', 'Spor'], ['surukleyici', 'heyecanli', 'eglenceli'], 131, 7.1, '155K', 'popular_alt', 'Eski tenis harikası Tashi, kocası ile eski en yakın arkadaşı arasındaki yıllara yayılan rekabet ve tutkunun merkezinde yer alır.'],
+      ['tt11315808', 'Joker: Folie à Deux', 2024, ['Suç', 'Dram', 'Müzikal'], ['karanlik', 'duygusal'], 138, 5.2, '145K', 'popular_alt', 'Arkham Akıl Hastanesi’nde yargılanmayı bekleyen Arthur Fleck, Lee Quinzel ile tanışınca müziği ve deliliği paylaşır.'],
+      ['tt1684562', 'The Fall Guy', 2024, ['Aksiyon', 'Komedi', 'Dram'], ['eglenceli', 'heyecanli'], 126, 6.9, '195K', 'mainstream', 'Yaşadığı kaza sonrası sektörü bırakan dublör Colt Seavers, eski sevgilisinin yönettiği filmdeki kayıp başrol oyuncusunu aramaya koyulur.']
+    ];
+
+    // =========================================================================
+    // 3. QUIZ QUESTIONS CONFIGURATION (6 STEPS)
+    // =========================================================================
+    const quizSteps = [
+      {
+        title: 'Şu an nasıl bir ruh halindesin?',
+        subtitle: 'İzlemek istediğin filmin duygusal tonunu seç (birden fazla seçebilirsin).',
+        hint: 'En az 1 seçim önerilir • Çoklu seçim',
+        maxSelect: 6,
+        options: [
+          { id: 'surukleyici', label: '⚡ Sürükleyici ve tempolu', desc: 'Gözümü ekrandan ayırmayayım' },
+          { id: 'dusundurucu', label: '🧠 Düşündürücü ve derin', desc: 'Bitince üzerine uzun süre düşüneyim' },
+          { id: 'duygusal', label: '💔 Duygusal ve dokunaklı', desc: 'Kalbe dokunan güçlü hikâyeler' },
+          { id: 'eglenceli', label: '😄 Eğlenceli ve keyifli', desc: 'Yüzümü güldürsün, enerjimi yükseltsin' },
+          { id: 'karanlik', label: '🌑 Karanlık ve gerilimli', desc: 'Atmosferi yoğun, gizemli ve sert' },
+          { id: 'heyecanli', label: '🔥 Heyecan ve aksiyon dolu', desc: 'Adrenalin ve macera arıyorum' },
+          { id: 'umutlu', label: '🌅 Umutlu ve ilham verici', desc: 'İçimi ısıtan pozitif bir iz bırakmalı' }
+        ]
+      },
+      {
+        title: 'Hangi film türleri ilgini çekiyor?',
+        subtitle: 'En fazla 3 tür seçerek önerileri odaklayabilirsin.',
+        hint: 'En fazla 3 tür seçebilirsin',
+        maxSelect: 3,
+        options: [
+          { id: 'Dram', label: '🎭 Dram' },
+          { id: 'Bilim Kurgu', label: '🚀 Bilim Kurgu' },
+          { id: 'Aksiyon', label: '💥 Aksiyon' },
+          { id: 'Suç', label: '🕵️ Suç' },
+          { id: 'Gizem', label: '🧩 Gizem' },
+          { id: 'Gerilim', label: '⏳ Gerilim' },
+          { id: 'Komedi', label: '😂 Komedi' },
+          { id: 'Romantizm', label: '❤️ Romantizm' },
+          { id: 'Macera', label: '🧭 Macera' },
+          { id: 'Fantastik', label: '🐉 Fantastik' },
+          { id: 'Animasyon', label: '🎨 Animasyon' },
+          { id: 'Korku', label: '👻 Korku' },
+          { id: 'Biyografi', label: '📜 Biyografi' },
+          { id: 'Savaş', label: '⚔️ Savaş' },
+          { id: 'Western', label: '🤠 Western' }
+        ]
+      },
+      {
+        title: 'Hangi dönem filmlerini tercih edersin?',
+        subtitle: 'Belirli bir dönemi veya tüm zamanları seçebilirsin.',
+        hint: 'Çoklu seçim yapabilirsin',
+        maxSelect: 5,
+        options: [
+          { id: 'all', label: '🌐 Fark etmez (Tüm dönemler)', desc: 'Yılına bakmadan en iyi eşleşmeleri getir' },
+          { id: '2020s', label: '✨ 2020 ve sonrası', desc: 'Son yılların taze yapımları' },
+          { id: '2010s', label: '🎬 2010 – 2019', desc: 'Modern sinemanın güçlü dönemi' },
+          { id: '2000s', label: '📀 2000 – 2009', desc: '2000’lerin unutulmaz filmleri' },
+          { id: 'classic', label: '🎞️ 1999 ve öncesi klasikler', desc: '90’lar, 80’ler ve sinema tarihi klasikleri' }
+        ]
+      },
+      {
+        title: 'Ne kadar vaktin var?',
+        subtitle: 'Film süresi tercihini belirle.',
+        hint: 'Tek veya çoklu seçim',
+        maxSelect: 4,
+        options: [
+          { id: 'any', label: '♾️ Süre fark etmez', desc: 'Yeter ki film iyi olsun' },
+          { id: 'short', label: '⚡ Kısa ve öz (110 dk altı)', desc: 'Tek oturuşta hızlıca bitsin' },
+          { id: 'medium', label: '🍿 İdeal sinema süresi (110 – 145 dk)', desc: 'Tam kıvamında klasik uzunluk' },
+          { id: 'long', label: '🏛️ Destansı ve uzun (145 dk üzeri)', desc: 'Uzun soluklu derin bir sinema akşamı' }
+        ]
+      },
+      {
+        title: 'Nasıl bir keşif seviyesi arıyorsun?',
+        subtitle: 'Herkesin bildiği dev yapımlar mı, gizli hazineler mi?',
+        hint: 'Çoklu seçim yapabilirsin',
+        maxSelect: 4,
+        options: [
+          { id: 'any', label: '🎲 Karışık olsun', desc: 'Popüler ve özel yapımları harmanla' },
+          { id: 'mainstream', label: '🏆 Çok tanınan başyapıtlar', desc: 'Sinema tarihine damga vurmuş dev filmler' },
+          { id: 'popular_alt', label: '🌟 Popüler ama farklı', desc: 'Bilinen ama klişelerden uzak seçimler' },
+          { id: 'cult', label: '🕯️ Kült filmler', desc: 'Sadık hayran kitlesi olan özel yapımlar' },
+          { id: 'hidden_gem', label: '💎 Az bilinen gizli hazineler', desc: 'Keşfedilmeyi bekleyen nitelikli filmler' }
+        ]
+      },
+      {
+        title: 'Minimum IMDb puanı beklentin nedir?',
+        subtitle: 'Alt sınır belirleyerek listeyi filtrele.',
+        hint: 'Tek seçim',
+        maxSelect: 1,
+        options: [
+          { id: '0', label: '🎯 Puan sınırı yok', desc: 'Atmosfer ve tür uyumu öncelikli olsun' },
+          { id: '7.5', label: '⭐ 7.5+ IMDb Puanı', desc: 'Ortalamanın üzerinde beğenilen filmler' },
+          { id: '8.0', label: '🌟 8.0+ IMDb Puanı', desc: 'Yüksek puanlı seçkin yapımlar' },
+          { id: '8.4', label: '👑 8.4+ IMDb Zirvesi', desc: 'Yalnızca en yüksek puanlı başyapıtlar' }
+        ]
+      }
+    ];
+
+    // =========================================================================
+    // 4. APPLICATION STATE & WATCHLIST STORAGE
+    // =========================================================================
+    const WATCHLIST_KEY = 'filmbul_watchlist_v2';
+    let currentStep = 0;
+    const answers = [[], [], [], [], [], []];
+    let currentSort = 'match';
+    let scoredPool = [];
+    let activeDisplayIds = [];
+    let watchlist = [];
+
+    try {
+      watchlist = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]');
+      if (!Array.isArray(watchlist)) watchlist = [];
+    } catch (_) {
+      watchlist = [];
+    }
+
+    function saveWatchlist() {
+      try {
+        localStorage.setItem(WATCHLIST_KEY, JSON.stringify(watchlist));
+      } catch (_) {}
+      updateWatchlistBadge();
+    }
+
+    function updateWatchlistBadge() {
+      const badge = document.getElementById('watchlistBadge');
+      if (badge) badge.textContent = String(watchlist.length);
+    }
+
+    function showToast(msg) {
+      const box = document.getElementById('toastBox');
+      const text = document.getElementById('toastText');
+      if (!box || !text) return;
+      text.textContent = msg;
+      box.classList.remove('opacity-0', 'translate-y-2');
+      box.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        box.classList.remove('opacity-100', 'translate-y-0');
+        box.classList.add('opacity-0', 'translate-y-2');
+      }, 2400);
+    }
+
+    // =========================================================================
+    // 5. GUARANTEED CINEMATIC SVG POSTER GENERATOR (ZERO-BLANK BASE)
+    // =========================================================================
+    const genrePalettes = {
+      'Bilim Kurgu': ['#0c192c', '#1d4ed8', '#38bdf8'],
+      'Aksiyon': ['#23110d', '#b91c1c', '#f59e0b'],
+      'Suç': ['#16181d', '#334155', '#f5c518'],
+      'Dram': ['#1b1526', '#6d28d9', '#c084fc'],
+      'Korku': ['#180b0e', '#881337', '#fb7185'],
+      'Gizem': ['#0f1c24', '#0f766e', '#5eead4'],
+      'Gerilim': ['#1c1412', '#9a3412', '#fb923c'],
+      'Komedi': ['#1e1b10', '#b45309', '#fde047'],
+      'Romantizm': ['#26101c', '#be185d', '#f472b6'],
+      'Macera': ['#0e1f18', '#15803d', '#4ade80'],
+      'Fantastik': ['#18122b', '#4338ca', '#a5b4fc'],
+      'Animasyon': ['#0e1d2f', '#0284c7', '#7dd3fc'],
+      'Savaş': ['#1c1914', '#57534e', '#d6d3d1'],
+      'Biyografi': ['#1e1912', '#92400e', '#fbbf24'],
+      'Western': ['#23170d', '#9a3412', '#fdba74']
+    };
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function buildCinematicSvgPoster(movie, compact = false) {
+      const primaryGenre = (movie[3] && movie[3][0]) || 'Dram';
+      const [bg, mid, accent] = genrePalettes[primaryGenre] || genrePalettes['Dram'];
+      const title = escapeHtml(movie[1]);
+      const year = movie[2];
+      const duration = movie[5];
+      const genresLabel = escapeHtml((movie[3] || []).slice(0, 2).join(' • ').toUpperCase());
+
+      if (compact) {
+        return `
+          <svg viewBox="0 0 200 300" class="w-full h-full block" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <linearGradient id="g_${movie[0]}" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="${bg}"/>
+                <stop offset="55%" stop-color="${mid}" stop-opacity="0.45"/>
+                <stop offset="100%" stop-color="#090b10"/>
+              </linearGradient>
+            </defs>
+            <rect width="200" height="300" fill="url(#g_${movie[0]})"/>
+            <circle cx="155" cy="70" r="64" fill="${accent}" fill-opacity="0.14"/>
+            <line x1="0" y1="140" x2="200" y2="140" stroke="${accent}" stroke-opacity="0.35" stroke-width="2"/>
+          </svg>
+        `;
+      }
+
+      return `
+        <div class="absolute inset-0 flex flex-col justify-between p-3.5 select-none" style="background: linear-gradient(155deg, ${bg} 0%, #0b0e17 65%, #07090f 100%);">
+          <svg viewBox="0 0 300 450" class="absolute inset-0 w-full h-full opacity-80 pointer-events-none" preserveAspectRatio="xMidYMid slice">
+            <circle cx="240" cy="110" r="110" fill="${mid}" fill-opacity="0.28"/>
+            <ellipse cx="220" cy="225" rx="140" ry="42" transform="rotate(-14 220 225)" fill="none" stroke="${accent}" stroke-opacity="0.45" stroke-width="2.5"/>
+            <line x1="0" y1="175" x2="300" y2="175" stroke="${accent}" stroke-opacity="0.35" stroke-width="2"/>
+          </svg>
+          <div class="relative z-[1] h-8"></div>
+          <div class="relative z-[1] mt-auto pt-12 bg-gradient-to-t from-black/90 via-black/55 to-transparent -mx-3.5 -mb-3.5 px-3.5 pb-3.5">
+            <span class="inline-block rounded-md px-2 py-0.5 text-[9px] font-extrabold tracking-wider mb-1.5" style="background:${mid}55; color:${accent}; border:1px solid ${accent}44;">
+              ${genresLabel}
+            </span>
+            <div class="text-white font-black text-base leading-snug line-clamp-2 drop-shadow">${title}</div>
+            <div class="flex items-center justify-between text-[11px] text-slate-300 font-semibold mt-1.5">
+              <span>${year}</span>
+              <span>${duration} dk</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 6. 35MM BACKGROUND FILMSTRIPS (25 FRAMES)
+    // =========================================================================
+    function initFilmstrips() {
+      const topTrack = document.getElementById('filmstripTop');
+      const bottomTrack = document.getElementById('filmstripBottom');
+      if (!topTrack || !bottomTrack) return;
+
+      const stripMovies = movies.slice(0, 25);
+      const renderFrames = (list) => {
+        const singlePass = list.map((m, idx) => {
+          const url = getMoviePosterUrl(m);
+          const frameNum = String(idx + 1).padStart(2, '0');
+          return `
+            <div class="strip-frame" data-poster-slot="${m[0]}" data-poster-alt="${escapeHtml(m[1])}">
+              ${buildCinematicSvgPoster(m, true)}
+              ${url ? `<img src="${url}" alt="${escapeHtml(m[1])}" loading="lazy" class="poster-img-layer z-[2]" onload="this.classList.add('is-loaded')" onerror="handlePosterImgError(this, '${m[0]}')" />` : ''}
+              <div class="absolute top-1.5 left-1.5 z-[3] rounded bg-black/70 px-1.5 py-0.5 text-[8px] font-bold tracking-wider text-slate-300 border border-white/10">
+                KARE ${frameNum}/25
+              </div>
+              <div class="absolute bottom-0 inset-x-0 z-[3] bg-gradient-to-t from-black/95 via-black/70 to-transparent p-2">
+                <div class="text-[10px] font-extrabold text-white truncate">${escapeHtml(m[1])}</div>
+                <div class="flex items-center justify-between text-[9px] text-slate-300 mt-0.5">
+                  <span>${m[2]}</span>
+                  <span class="text-[#f5c518] font-bold">★ ${m[6].toFixed(1)}</span>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+        return singlePass + singlePass;
+      };
+
+      topTrack.innerHTML = renderFrames(stripMovies);
+      bottomTrack.innerHTML = renderFrames([...stripMovies].reverse());
+      hydrateMissingPosters(stripMovies);
+    }
+
+    // =========================================================================
+    // 7. QUIZ FLOW & NAVIGATION
+    // =========================================================================
+    function resetToIntro() {
+      document.getElementById('quizSection').classList.add('hidden');
+      document.getElementById('resultsSection').classList.add('hidden');
+      document.getElementById('introSection').classList.remove('hidden');
+    }
+
+    function startQuiz() {
+      for (let i = 0; i < answers.length; i++) answers[i] = [];
+      currentStep = 0;
+      document.getElementById('introSection').classList.add('hidden');
+      document.getElementById('resultsSection').classList.add('hidden');
+      document.getElementById('quizSection').classList.remove('hidden');
+      renderStep('next');
+    }
+
+    function renderStep(direction = 'next') {
+      const step = quizSteps[currentStep];
+      const total = quizSteps.length;
+      const pct = ((currentStep + 1) / total) * 100;
+
+      document.getElementById('stepCounter').textContent = `Adım ${currentStep + 1} / ${total}`;
+      document.getElementById('stepHint').textContent = step.hint;
+      document.getElementById('progressBar').style.width = `${pct}%`;
+
+      const container = document.getElementById('stepContainer');
+      container.classList.remove('anim-next', 'anim-prev');
+      void container.offsetWidth;
+      container.classList.add(direction === 'prev' ? 'anim-prev' : 'anim-next');
+
+      document.getElementById('questionTitle').textContent = step.title;
+      document.getElementById('questionSubtitle').textContent = step.subtitle;
+
+      const grid = document.getElementById('optionsGrid');
+      const selected = answers[currentStep];
+
+      grid.innerHTML = step.options.map(opt => {
+        const isSelected = selected.includes(opt.id);
+        return `
+          <button type="button" onclick="toggleOption('${opt.id}')"
+            class="text-left rounded-2xl border p-4 transition-all cursor-pointer flex items-start justify-between gap-3 ${
+              isSelected
+                ? 'border-[#f5c518] bg-[#f5c518]/15 shadow-lg shadow-[#f5c518]/10'
+                : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.07] hover:border-white/25'
+            }">
+            <div>
+              <div class="font-bold text-sm sm:text-base ${isSelected ? 'text-[#ffd86b]' : 'text-white'}">${opt.label}</div>
+              ${opt.desc ? `<div class="text-xs text-slate-400 mt-1">${opt.desc}</div>` : ''}
+            </div>
+            <span class="mt-0.5 inline-flex items-center justify-center w-5 h-5 rounded-full text-xs font-black shrink-0 ${
+              isSelected ? 'bg-[#f5c518] text-black' : 'border border-white/20 text-transparent'
+            }">✓</span>
+          </button>
+        `;
+      }).join('');
+
+      const prevBtn = document.getElementById('prevBtn');
+      prevBtn.disabled = currentStep === 0;
+
+      const nextLabel = document.getElementById('nextBtnLabel');
+      nextLabel.textContent = currentStep === total - 1 ? '🎯 Filmleri Göster' : 'Devam Et →';
+    }
+
+    function toggleOption(optionId) {
+      const step = quizSteps[currentStep];
+      let sel = [...answers[currentStep]];
+
+      if (step.maxSelect === 1) {
+        sel = sel.includes(optionId) ? [] : [optionId];
+      } else if (optionId === 'all' || optionId === 'any') {
+        sel = sel.includes(optionId) ? [] : [optionId];
+      } else {
+        sel = sel.filter(id => id !== 'all' && id !== 'any');
+        if (sel.includes(optionId)) {
+          sel = sel.filter(id => id !== optionId);
+        } else {
+          if (sel.length >= step.maxSelect) {
+            showToast(`Bu adımda en fazla ${step.maxSelect} seçenek işaretleyebilirsin.`);
+            return;
+          }
+          sel.push(optionId);
+        }
+      }
+
+      answers[currentStep] = sel;
+      renderStep('none');
+    }
+
+    function prevStep() {
+      if (currentStep > 0) {
+        currentStep--;
+        renderStep('prev');
+      }
+    }
+
+    function nextStep() {
+      if (currentStep < quizSteps.length - 1) {
+        currentStep++;
+        renderStep('next');
+      } else {
+        computeAndShowResults();
+      }
+    }
+
+    // =========================================================================
+    // 8. MATCHING ENGINE & RESULTS RENDERING
+    // =========================================================================
+    function scoreMovie(movie) {
+      const [id, title, year, genres, moods, duration, rating, votes, discovery] = movie;
+      const [selMoods, selGenres, selEras, selDurations, selDisc, selMinRating] = answers;
+
+      const minR = selMinRating.length ? parseFloat(selMinRating[0]) : 0;
+      if (minR > 0 && rating < minR) return null;
+
+      let score = 52;
+      const reasons = [];
+
+      // Mood match (up to +24)
+      if (selMoods.length) {
+        const matchedMoods = moods.filter(m => selMoods.includes(m));
+        if (matchedMoods.length) {
+          score += Math.min(24, matchedMoods.length * 11);
+          const moodMap = {
+            surukleyici: 'Sürükleyici',
+            dusundurucu: 'Düşündürücü',
+            duygusal: 'Duygusal',
+            eglenceli: 'Eğlenceli',
+            karanlik: 'Karanlık ve Gerilimli',
+            heyecanli: 'Heyecan Dolu',
+            umutlu: 'Umutlu'
+          };
+          matchedMoods.slice(0, 2).forEach(m => reasons.push(moodMap[m] || m));
+        } else {
+          score -= 8;
+        }
+      } else {
+        score += 10;
+      }
+
+      // Genre match (up to +22)
+      if (selGenres.length) {
+        const matchedGenres = genres.filter(g => selGenres.includes(g));
+        if (matchedGenres.length) {
+          score += Math.min(22, matchedGenres.length * 12);
+          matchedGenres.forEach(g => reasons.push(g));
+        } else {
+          score -= 14;
+        }
+      } else {
+        score += 10;
+      }
+
+      // Era match
+      if (selEras.length && !selEras.includes('all')) {
+        const inEra = selEras.some(era => {
+          if (era === '2020s') return year >= 2020;
+          if (era === '2010s') return year >= 2010 && year <= 2019;
+          if (era === '2000s') return year >= 2000 && year <= 2009;
+          if (era === 'classic') return year <= 1999;
+          return true;
+        });
+        score += inEra ? 6 : -10;
+      }
+
+      // Duration match
+      if (selDurations.length && !selDurations.includes('any')) {
+        const inDur = selDurations.some(d => {
+          if (d === 'short') return duration < 110;
+          if (d === 'medium') return duration >= 110 && duration <= 145;
+          if (d === 'long') return duration > 145;
+          return true;
+        });
+        score += inDur ? 5 : -8;
+      }
+
+      // Discovery level match
+      if (selDisc.length && !selDisc.includes('any')) {
+        if (selDisc.includes(discovery)) {
+          score += 6;
+          const discMap = {
+            mainstream: 'Çok tanınan başyapıt',
+            popular_alt: 'Popüler ama farklı',
+            cult: 'Kült başyapıt',
+            hidden_gem: 'Az bilinen hazine'
+          };
+          if (discMap[discovery]) reasons.push(discMap[discovery]);
+        } else {
+          score -= 5;
+        }
+      }
+
+      // Rating bonus
+      score += Math.round((rating - 7.0) * 3.5);
+      const matchPct = Math.max(64, Math.min(99, score));
+
+      return { m: movie, matchPct, reasons: [...new Set(reasons)].slice(0, 4) };
+    }
+
+    function computeAndShowResults() {
+      let pool = movies.map(scoreMovie).filter(Boolean);
+      if (pool.length < 5) {
+        pool = movies.map(m => ({
+          m,
+          matchPct: Math.min(96, Math.round(72 + (m[6] - 7) * 8)),
+          reasons: m[3].slice(0, 3)
+        }));
+      }
+
+      scoredPool = pool;
+      currentSort = 'match';
+      const sortEl = document.getElementById('sortSelect');
+      if (sortEl) sortEl.value = 'match';
+
+      sortPool();
+      activeDisplayIds = scoredPool.slice(0, 5).map(item => item.m[0]);
+
+      document.getElementById('quizSection').classList.add('hidden');
+      document.getElementById('resultsSection').classList.remove('hidden');
+      renderResults();
+    }
+
+    function sortPool() {
+      scoredPool.sort((a, b) => {
+        if (currentSort === 'rating') return b.m[6] - a.m[6] || b.matchPct - a.matchPct;
+        if (currentSort === 'newest') return b.m[2] - a.m[2] || b.matchPct - a.matchPct;
+        if (currentSort === 'oldest') return a.m[2] - b.m[2] || b.matchPct - a.matchPct;
+        return b.matchPct - a.matchPct || b.m[6] - a.m[6];
+      });
+    }
+
+    function changeSort(val) {
+      currentSort = val;
+      sortPool();
+      activeDisplayIds = scoredPool.slice(0, 5).map(item => item.m[0]);
+      renderResults();
+    }
+
+    function swapCard(slotIndex) {
+      const candidate = scoredPool.find(item => !activeDisplayIds.includes(item.m[0]));
+      if (!candidate) {
+        showToast('Gösterilebilecek tüm uyumlu filmler listelendi.');
+        return;
+      }
+      activeDisplayIds[slotIndex] = candidate.m[0];
+      renderResults();
+      showToast(`Yeni öneri getirildi: ${candidate.m[1]}`);
+    }
+
+    function toggleWatchlist(movieId) {
+      const movie = movies.find(m => m[0] === movieId);
+      if (!movie) return;
+      const idx = watchlist.indexOf(movieId);
+      if (idx >= 0) {
+        watchlist.splice(idx, 1);
+        showToast(`"${movie[1]}" izleme listesinden çıkarıldı.`);
+      } else {
+        watchlist.push(movieId);
+        showToast(`"${movie[1]}" izleme listene eklendi!`);
+      }
+      saveWatchlist();
+      renderResults();
+      if (!document.getElementById('watchlistModal').classList.contains('hidden')) {
+        renderWatchlistModal();
+      }
+    }
+
+    function renderResults() {
+      const grid = document.getElementById('resultsGrid');
+      const summaryEl = document.getElementById('resultsSummaryText');
+      if (!grid) return;
+
+      const displayList = activeDisplayIds
+        .map(id => scoredPool.find(item => item.m[0] === id))
+        .filter(Boolean);
+
+      if (summaryEl) {
+        summaryEl.textContent = `${scoredPool.length} uyumlu yapım içinden senin için en yüksek puanlı ${displayList.length} film seçildi.`;
+      }
+
+      grid.innerHTML = displayList.map((item, idx) => {
+        const m = item.m;
+        const [id, title, year, genres, , duration, rating, votes, , summary] = m;
+        const url = getMoviePosterUrl(m);
+        const inList = watchlist.includes(id);
+
+        const matchColor =
+          item.matchPct >= 92 ? 'text-emerald-300 border-emerald-400/40 bg-emerald-500/20' :
+          item.matchPct >= 84 ? 'text-sky-300 border-sky-400/40 bg-sky-500/20' :
+          'text-amber-300 border-amber-400/40 bg-amber-500/20';
+
+        const barColor =
+          item.matchPct >= 92 ? 'bg-emerald-400' :
+          item.matchPct >= 84 ? 'bg-sky-400' :
+          'bg-amber-400';
+
+        return `
+          <article class="group rounded-2xl border ${idx === 0 ? 'border-[#f5c518]/60 shadow-xl shadow-[#f5c518]/10' : 'border-white/10'} bg-[#121622]/95 overflow-hidden flex flex-col transition-all duration-300 hover:-translate-y-1 hover:border-[#f5c518]/50">
+            <!-- 2:3 Poster Frame -->
+            <div class="relative w-full aspect-[2/3] overflow-hidden bg-[#0c101a]" data-poster-slot="${id}" data-poster-alt="${escapeHtml(title)}">
+              ${buildCinematicSvgPoster(m, false)}
+              ${url ? `<img src="${url}" alt="${escapeHtml(title)}" loading="lazy" class="poster-img-layer z-[2]" onload="this.classList.add('is-loaded')" onerror="handlePosterImgError(this, '${id}')" />` : ''}
+
+              <!-- Top Badges -->
+              <div class="absolute top-2.5 inset-x-2.5 z-[3] flex items-center justify-between gap-2">
+                <span class="rounded-lg bg-[#f5c518] text-black font-black text-[11px] px-2 py-0.5 shadow">
+                  IMDb ${rating.toFixed(1)}
+                </span>
+                <span class="rounded-lg border backdrop-blur-md font-extrabold text-[11px] px-2 py-0.5 ${matchColor}">
+                  %${item.matchPct} Uyum
+                </span>
+              </div>
+            </div>
+
+            <!-- Card Content -->
+            <div class="p-4 flex-1 flex flex-col">
+              <!-- Match Bar -->
+              <div class="rounded-xl bg-white/[0.03] border border-white/5 p-2.5 mb-3">
+                <div class="flex items-center justify-between text-[11px] mb-1.5">
+                  <span class="text-slate-400 font-semibold">Kişisel Uyum</span>
+                  <span class="font-extrabold text-emerald-300">%${item.matchPct} Uyum</span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                  <div class="h-full rounded-full ${barColor}" style="width: ${item.matchPct}%;"></div>
+                </div>
+              </div>
+
+              <!-- Title & Swap -->
+              <div class="flex items-start justify-between gap-2 mb-2">
+                <h3 class="font-extrabold text-base text-white leading-snug">${escapeHtml(title)}</h3>
+                <button type="button" onclick="swapCard(${idx})" title="Bu öneriyi değiştir" class="shrink-0 rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white px-2 py-1 text-[11px] font-bold transition cursor-pointer">
+                  ↻ Değiştir
+                </button>
+              </div>
+
+              <!-- Meta Pills -->
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px] mb-2">
+                <span class="rounded bg-[#f5c518] text-black font-extrabold px-1.5 py-0.5">IMDb ${rating.toFixed(1)}</span>
+                <span class="rounded bg-white/10 text-slate-200 font-semibold px-1.5 py-0.5">${year}</span>
+                <span class="rounded bg-white/10 text-slate-200 font-semibold px-1.5 py-0.5">${duration} dk</span>
+              </div>
+
+              <div class="text-[11px] text-slate-400 mb-2.5">
+                ${escapeHtml(genres.join(' • '))} • ${votes} oy
+              </div>
+
+              <p class="text-xs text-slate-300 leading-relaxed mb-3 flex-1">
+                ${escapeHtml(summary)}
+              </p>
+
+              <!-- Match Tags -->
+              ${item.reasons.length ? `
+                <div class="flex flex-wrap gap-1 mb-3.5">
+                  ${item.reasons.map(r => `
+                    <span class="rounded-md border border-[#f5c518]/25 bg-[#f5c518]/10 text-[#ffd86b] px-2 py-0.5 text-[10px] font-semibold">
+                      ✓ ${escapeHtml(r)}
+                    </span>
+                  `).join('')}
+                </div>
+              ` : ''}
+
+              <!-- Watchlist & IMDb Actions -->
+              <div class="mt-auto flex items-center gap-2">
+                <a href="https://www.imdb.com/title/${encodeURIComponent(id.replace(/[^a-zA-Z0-9]/g, ''))}/" target="_blank" rel="noopener noreferrer"
+                  class="shrink-0 inline-flex items-center justify-center rounded-xl bg-[#f5c518] hover:bg-[#ffd86b] text-black font-black text-xs px-3 py-2.5 transition">
+                  IMDb ↗
+                </a>
+                <button type="button" onclick="toggleWatchlist('${id}')"
+                  class="flex-1 rounded-xl font-extrabold text-xs py-2.5 px-3 transition cursor-pointer ${
+                    inList
+                      ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/30'
+                      : 'bg-white/10 hover:bg-white/20 text-white border border-white/10'
+                  }">
+                  ${inList ? '✓ Listede' : '+ İzleme Listesi'}
+                </button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      hydrateMissingPosters(displayList.map(item => item.m));
+    }
+
+    // =========================================================================
+    // 9. CLIPBOARD & WATCHLIST MODAL ACTIONS
+    // =========================================================================
+    function copyTextFallback(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('Panoya kopyalandı!');
+      } catch (_) {
+        showToast('Kopyalama sırasında bir sorun oluştu.');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function copyResults() {
+      const displayList = activeDisplayIds
+        .map(id => scoredPool.find(item => item.m[0] === id))
+        .filter(Boolean);
+      if (!displayList.length) return;
+
+      const lines = [
+        '🎬 FilmBul — Sana Özel Film Önerileri',
+        '----------------------------------------',
+        ...displayList.map((item, i) => `${i + 1}. ${item.m[1]} (${item.m[2]}) — IMDb ${item.m[6].toFixed(1)} | %${item.matchPct} Uyum`)
+      ];
+      copyTextFallback(lines.join('\n'));
+    }
+
+    function openWatchlistModal() {
+      const modal = document.getElementById('watchlistModal');
+      if (!modal) return;
+      renderWatchlistModal();
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeWatchlistModal() {
+      const modal = document.getElementById('watchlistModal');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function renderWatchlistModal() {
+      const body = document.getElementById('watchlistBody');
+      if (!body) return;
+
+      const savedMovies = watchlist
+        .map(id => movies.find(m => m[0] === id))
+        .filter(Boolean);
+
+      if (!savedMovies.length) {
+        body.innerHTML = `
+          <div class="text-center py-10 text-slate-400 text-sm">
+            İzleme listen henüz boş. Önerilen filmlerdeki <strong>"+ İzleme Listesine Ekle"</strong> butonunu kullanabilirsin.
+          </div>
+        `;
+        return;
+      }
+
+      body.innerHTML = savedMovies.map(m => `
+        <div class="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
+          <div>
+            <div class="font-bold text-sm text-white">${escapeHtml(m[1])} <span class="text-xs text-slate-400">(${m[2]})</span></div>
+            <div class="text-xs text-slate-400 mt-0.5">IMDb <span class="text-[#f5c518] font-bold">${m[6].toFixed(1)}</span> • ${m[5]} dk • ${escapeHtml(m[3].join(', '))}</div>
+          </div>
+          <button type="button" onclick="toggleWatchlist('${m[0]}')" class="rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-3 py-1.5 text-xs font-bold shrink-0 cursor-pointer">
+            Kaldır
+          </button>
+        </div>
+      `).join('');
+    }
+
+    function clearWatchlist() {
+      watchlist = [];
+      saveWatchlist();
+      renderWatchlistModal();
+      if (!document.getElementById('resultsSection').classList.contains('hidden')) {
+        renderResults();
+      }
+      showToast('İzleme listesi temizlendi.');
+    }
+
+    function copyWatchlist() {
+      const savedMovies = watchlist
+        .map(id => movies.find(m => m[0] === id))
+        .filter(Boolean);
+      if (!savedMovies.length) {
+        showToast('Kopyalanacak kayıtlı film bulunmuyor.');
+        return;
+      }
+      const lines = [
+        '📌 FilmBul — İzleme Listem',
+        '---------------------------',
+        ...savedMovies.map((m, i) => `${i + 1}. ${m[1]} (${m[2]}) — IMDb ${m[6].toFixed(1)}`)
+      ];
+      copyTextFallback(lines.join('\n'));
+    }
+
+    // Bind inline handlers globally
+    window.resetToIntro = resetToIntro;
+    window.startQuiz = startQuiz;
+    window.toggleOption = toggleOption;
+    window.prevStep = prevStep;
+    window.nextStep = nextStep;
+    window.changeSort = changeSort;
+    window.swapCard = swapCard;
+    window.toggleWatchlist = toggleWatchlist;
+    window.copyResults = copyResults;
+    window.openWatchlistModal = openWatchlistModal;
+    window.closeWatchlistModal = closeWatchlistModal;
+    window.clearWatchlist = clearWatchlist;
+    window.copyWatchlist = copyWatchlist;
+
+    // Initialize on load
+    window.addEventListener('DOMContentLoaded', () => {
+      updateWatchlistBadge();
+      initFilmstrips();
+    });
+  </script>
+</body>
+</html>
